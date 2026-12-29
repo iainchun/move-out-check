@@ -12,13 +12,15 @@ let inspection = fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8'))
 export const get = () => inspection;
 export const item = (id) => inspection?.items.find((i) => i.id === Number(id));
 
+// Each save gets a higher number, so a screen can tell an old reply from a new one.
 export function save() {
+  inspection.version = (inspection.version ?? 0) + 1;
   fs.writeFileSync(`${FILE}.tmp`, JSON.stringify(inspection, null, 2));
   fs.renameSync(`${FILE}.tmp`, FILE);
 }
 
 export function replace(next) {
-  inspection = next;
+  inspection = { ...next, version: inspection?.version ?? 0 };
   fs.rmSync(PHOTOS, { recursive: true, force: true });
   fs.mkdirSync(PHOTOS, { recursive: true });
   save();

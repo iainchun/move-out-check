@@ -13,7 +13,8 @@ const file = fs.readFileSync(path.join(root, 'samples/project-2-sample-data.xlsx
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'move-out-'));
 const PORT = 3987;
 const url = `http://localhost:${PORT}`;
-const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+// A real 16 by 12 pixel photo, so the report is tested with something a browser can show.
+const jpeg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCCiiiuA7T/2Q==', 'base64');
 let server;
 
 async function send(method, where, body, type = 'application/json') {
@@ -23,6 +24,9 @@ async function send(method, where, body, type = 'application/json') {
   });
   return { status: res.status, body: await res.json() };
 }
+const get = async (id) => (await send('GET', '/api/inspection')).body.items.find((i) => i.id === id);
+// Chooses a label the way the screen does: it says which rating and note the person was looking at.
+const decide = async (id, label, reason) => send('PUT', `/api/items/${id}/decision`, { label, reason, seen: (await get(id)).moveOut });
 const page = async () => (await fetch(`${url}/report`)).text();
 
 before(async () => {
@@ -59,16 +63,19 @@ test('goes from the Excel file to a finished report', async () => {
 
   // Label only what got worse. The two same-rated items with notes still wait.
   const worse = body.items.map((i) => i.id).filter((id) => ![1, 8, 10, 12, 16, 21, 22, 26].includes(id));
-  for (const id of worse) await send('PUT', `/api/items/${id}/decision`, { label: id === 7 ? 'maintenance' : 'damage' });
+  for (const id of worse) await decide(id, id === 7 ? 'maintenance' : 'damage');
   ({ body } = await send('GET', '/api/inspection'));
   assert.equal(body.summary.undecided, 2);
-  await send('PUT', '/api/items/8/decision', { label: null });
-  await send('PUT', '/api/items/16/decision', { label: 'damage', reason: 'The chip wasn’t there at move-in.' });
+  assert.equal((await send('POST', '/api/report')).status, 400);
+  await decide(8, null);
+  await decide(16, 'damage', 'The chip wasn’t there at move-in.');
   assert.equal((await send('POST', '/api/report')).status, 200);
 
   const html = fs.readFileSync(path.join(temp, 'report.html'), 'utf8');
   assert.doesNotMatch(html, /Draft/);
-  assert.equal(html.match(/data:image\/jpeg/g).length, 3);
+  const inside = [...html.matchAll(/data:image\/jpeg;base64,([^"]+)/g)].map((m) => Buffer.from(m[1], 'base64'));
+  assert.equal(inside.length, 3);
+  for (const photo of inside) assert.ok(photo.equals(jpeg)); // the whole photo, unchanged
   assert.match(html, /No move-in photo/);
   assert.match(html, /The chip wasn’t there at move-in/);
   assert.match(html, /18 got a lower rating and 1 kept the same rating but has something new/);
@@ -81,11 +88,27 @@ test('a changed rating clears the old label', async () => {
   assert.equal(body.items.find((i) => i.id === 4).decision, null);
 });
 
+test('refuses a label based on an old note', async () => {
+  const seen = (await get(4)).moveOut;
+  await send('PUT', '/api/items/4/move-out', { rating: 4, note: 'Tiny scuff only' }); // changed on the phone
+  const late = await send('PUT', '/api/items/4/decision', { label: 'damage', reason: 'Deep burn mark', seen });
+  assert.equal(late.status, 409);
+  assert.equal((await get(4)).decision, null);
+  assert.equal((await send('PUT', '/api/items/4/decision', { label: 'damage' })).status, 409); // didn't say what it saw
+  assert.equal((await decide(4, 'normal_wear')).status, 200);
+});
+
+test('numbers each change, so a screen can ignore a late reply', async () => {
+  const first = (await send('GET', '/api/inspection')).body.version;
+  const next = (await send('PUT', '/api/items/4/move-out', { rating: 4, note: 'Scuff' })).body.version;
+  assert.ok(next > first);
+});
+
 test('refuses wrong input', async () => {
   assert.equal((await send('PUT', '/api/items/4/move-out', { rating: 9 })).status, 400);
-  assert.equal((await send('PUT', '/api/items/4/decision', { label: 'constructor' })).status, 400);
-  assert.equal((await send('PUT', '/api/items/4/decision', { label: null })).status, 400);
-  assert.equal((await send('PUT', '/api/items/22/decision', { label: 'damage' })).status, 400);
+  assert.equal((await decide(4, 'constructor')).status, 400);
+  assert.equal((await decide(4, null)).status, 400);
+  assert.equal((await decide(22, 'damage')).status, 400);
   assert.equal((await send('PUT', '/api/items/4/photos/moveIn', Buffer.from('text'), 'image/jpeg')).status, 400);
   assert.equal((await send('PUT', '/api/items/999/move-out', { rating: 3 })).status, 404);
 });

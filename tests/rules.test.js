@@ -59,11 +59,11 @@ test('a missing rating is never treated as better or worse', () => {
   assert.equal(needsDecision(item), false);
 });
 
-test('a same-rated item with a move-out note can’t slip through unread', async () => {
+test('a person always looks at a same-rated item with a move-out note, whatever the AI says', async () => {
   const { items } = await filledIn();
   const sink = items.find((i) => i.id === 16);
   assert.equal(needsDecision(sink), true); // nobody has read the note yet
-  assert.equal(needsDecision({ ...sink, suggestion: { ok: true, newProblem: false, label: null } }), false);
+  assert.equal(needsDecision({ ...sink, suggestion: { ok: true, newProblem: false, label: null } }), true); // the AI could be wrong
   assert.equal(needsDecision({ ...sink, suggestion: { ok: true, newProblem: true, label: 'damage' } }), true);
   assert.equal(needsDecision({ ...sink, decision: { label: null } }), false);
   assert.equal(needsDecision(items.find((i) => i.id === 1)), false); // same rating, no note
@@ -84,8 +84,8 @@ test('checks pass a good answer', async () => {
 test('checks catch a made-up quote, a made-up number, money talk and a missing label', async () => {
   const item = (await filledIn()).items.find((i) => i.id === 4);
   assert.match(checkAnswer(item, good(item, { evidence: 'cigarette burn' }))[0], /isn’t in the move-out note/);
-  assert.match(checkAnswer(item, good(item, { reason: 'A 15 cm burn.' }))[0], /number 15/);
-  assert.match(checkAnswer(item, good(item, { reason: 'The tenant should pay for this burn.' }))[0], /money or the law/);
+  assert.match(checkAnswer(item, good(item, { reason: 'A 15 cm burn.' }))[0], /says 15 cm/);
+  assert.match(checkAnswer(item, good(item, { reason: 'The tenant should pay for this burn.' }))[0], /money, blame or the law/);
   assert.match(checkAnswer(item, good(item, { label: 'none' }))[0], /needs one of the three labels/);
 });
 
@@ -93,13 +93,45 @@ test('checks catch a scrap of a word used as a quote, and an item number used as
   const item = (await filledIn()).items.find((i) => i.id === 15);
   assert.match(checkAnswer(item, good(item, { label: 'maintenance', evidence: 'a' }))[0], /too short/);
   assert.match(checkAnswer(item, good(item, { label: 'maintenance', evidence: 'ater stai' }))[0], /isn’t in the move-out note/);
-  assert.match(checkAnswer(item, good(item, { label: 'maintenance', reason: 'A 15 cm stain.' }))[0], /number 15/);
+  assert.match(checkAnswer(item, good(item, { label: 'maintenance', reason: 'A 15 cm stain.' }))[0], /says 15 cm/);
+});
+
+test('checks catch a size or a count that isn’t in the notes, even when it matches a rating', async () => {
+  const { items } = await filledIn();
+  const burn = items.find((i) => i.id === 4); // 10 cm, rated 5 then 2, 1 year old
+  const says = (item, reason) => checkAnswer(item, good(item, { reason })).length;
+  for (const size of ['1 cm', '2 cm', '5 cm', '2cm', 'two cm', '10 mm', '10 years']) assert.equal(says(burn, `The burn is ${size} wide.`), 1, size);
+  for (const size of ['10 cm', '10cm', '10 centimetres']) assert.equal(says(burn, `The burn is ${size} wide.`), 0, size);
+  assert.equal(says(burn, 'The flooring was 1 year old.'), 0);
+  const blinds = items.find((i) => i.id === 6); // three slats snapped
+  assert.equal(says(blinds, 'Three slats are snapped.'), 0);
+  assert.equal(says(blinds, 'Five slats are snapped.'), 1);
+  assert.equal(says(blinds, 'The two notes describe different things.'), 0);
+});
+
+test('checks catch talk of money, blame or the law in many wordings', async () => {
+  const item = (await filledIn()).items.find((i) => i.id === 4);
+  for (const reason of [
+    'The tenant should reimburse the landlord.', 'The tenant must cover the repair expense.', 'This should come out of the security funds.',
+    'The tenant is at fault and must compensate the owner.', 'Repair at the tenant’s expense.', 'The tenant broke the lease.', 'The landlord may evict for this.',
+    'The landlord should cover the repair.', 'The repair falls on the tenant.', 'This is the tenant’s fault.', 'The tenant has to replace it.', 'Worth $200.',
+  ]) assert.match(checkAnswer(item, good(item, { reason }))[0] ?? '', /money, blame or the law/, reason);
+});
+
+test('checks let ordinary reasons through', async () => {
+  const item = (await filledIn()).items.find((i) => i.id === 4);
+  for (const reason of [
+    'A deep burn isn’t everyday use.', 'The carpet wore thin from everyday walking.', 'The landlord needs to fix the leak.', 'Fine scratches from normal use.',
+    'An electrical fault stops the heater.', 'The right side of the door is torn off.', 'Water came through the ceiling, which needs a repair.',
+    'The bracket is missing its cover.', 'Nail holes from pictures are ordinary wear.', 'Pulling a bar out of the wall goes beyond everyday use.',
+  ]) assert.deepEqual(checkAnswer(item, good(item, { reason })), [], reason);
 });
 
 test('the photo check can’t talk about money or the law either', () => {
   const answer = { same_thing: 'yes', difference: 'A dark mark appears.', check_in_person: 'Feel the edge of the mark.' };
   assert.deepEqual(checkPhotoAnswer(answer), []);
   assert.equal(checkPhotoAnswer({ ...answer, check_in_person: 'Ask the tenant to pay.' }).length, 1);
+  assert.equal(checkPhotoAnswer({ ...answer, check_in_person: 'Have the tenant reimburse this.' }).length, 1);
   assert.equal(checkPhotoAnswer({ ...answer, difference: ' ' }).length, 1);
 });
 

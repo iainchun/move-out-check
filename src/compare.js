@@ -27,12 +27,11 @@ export function needsAI(item) {
 }
 
 // Does a person still have to decide something about this item?
-// A same-rated item with a move-out note waits until the AI or a person has read
-// the note. Otherwise a new problem could be missed because the rating is the same.
+// Yes for anything that got worse. Also yes for a same-rated item with a move-out
+// note, even if the AI says nothing is new: the AI could miss a new problem.
 export function needsDecision(item) {
   if (item.decision) return false;
-  if (compareItem(item).status === 'worse') return true;
-  return needsAI(item) && (!item.suggestion || item.suggestion.newProblem);
+  return compareItem(item).status === 'worse' || needsAI(item);
 }
 
 // The label that counts is the one a person chose.

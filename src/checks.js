@@ -4,9 +4,38 @@ import { LABELS } from './rules.js';
 import { compareItem } from './compare.js';
 
 // The tool can't decide who pays or give legal advice.
-const MONEY_OR_LAW = /\b(pay|pays|paid|payment|cost|costs|charge|charged|charges|bill|billed|deposit|refund|deduct\w*|owe|owes|owed|liable|liability|legal\w*|law|laws|lawful|sue|court|tribunal|responsible for)\b/i;
-
 const plain = (s) => String(s ?? '').toLowerCase().replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim();
+
+// The tool can't decide who pays or give legal advice. A list like this can't catch
+// every wording, so the AI is also told not to, and a person reads every reason.
+const MONEY_OR_LAW = [
+  /\$|\b(pay\w*|paid|costs?|costly|charg(es?|ed|ing)|bill(s|ed|ing)?|invoic\w*|deposits?|refund\w*|reimburs\w*|compensat\w*|expens\w*|fees?|fined|price\w*|money|dollars?|financial\w*|funds?|deduct\w*|withh[eo]ld\w*|ow(es?|ed|ing))\b/,
+  /\b(liab\w*|legal\w*|illegal\w*|laws?|lawful\w*|unlawful\w*|lease|evict\w*|breach\w*|sue[ds]?|court|tribunal|negligen\w*|obligat\w*|accountable|responsib\w*|blame\w*|insur\w*|rights)\b/,
+  /\b(at fault|(tenant|renter|landlord|owner)'s fault)\b/,
+  /\bcover(s|ed|ing)? (the|this|these|any) (repairs?|damage|replacement|loss)\b/,
+  /\bfalls? (on|to) the (tenant|renter|landlord|owner)\b/,
+  /\b(tenants?|renters?)\b[^.]{0,60}\b(should|must|needs? to|has to|have to|ought to|will)\b/,
+];
+function moneyOrLaw(text) {
+  for (const pattern of MONEY_OR_LAW) {
+    const found = plain(text).match(pattern);
+    if (found) return found[0];
+  }
+  return null;
+}
+
+// Finds every size and count in a text: "Three slats, 10 cm" gives 3, and 10 with the unit cm.
+const NUMBER_WORDS = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+const UNITS = [/^(mm|millimet(er|re)s?)$/, /^(cm|centimet(er|re)s?)$/, /^(m|met(er|re)s?)$/, /^inch(es)?$/, /^(ft|foot|feet)$/, /^(years?|yrs?)$/, /^months?$/, /^weeks?$/, /^days?$/, /^hours?$/, /^minutes?$/];
+function amounts(text) {
+  const digits = plain(text)
+    .replace(/\btwo (notes|dates|ratings|photos|visits|inspections)\b/g, '')
+    .replace(new RegExp(`\\b(${Object.keys(NUMBER_WORDS).join('|')})\\b`, 'g'), (word) => NUMBER_WORDS[word]);
+  return [...digits.matchAll(/(\d+(?:\.\d+)?)[\s-]*([a-z]*)/g)].map(([, number, word]) => {
+    const unit = UNITS.findIndex((u) => u.test(word));
+    return { number, unit, text: unit === -1 ? number : `${number} ${word}` };
+  });
+}
 
 // True if the quote is in the note as whole words, so "ater stai" doesn't count.
 function hasWholeWords(note, quote) {
@@ -35,7 +64,7 @@ export function factsFor(item) {
 export function checkAnswer(item, answer) {
   const problems = [];
   const { status } = compareItem(item);
-  const isLabel = answer.label in LABELS;
+  const isLabel = Object.hasOwn(LABELS, answer.label);
 
   if (status === 'worse' && !isLabel) problems.push('This item got worse, so it needs one of the three labels.');
   if (status === 'same' && answer.new_problem && !isLabel) problems.push('It says there is a new problem but gives no label.');
@@ -50,23 +79,24 @@ export function checkAnswer(item, answer) {
   const reason = String(answer.reason ?? '').trim();
   if (!reason) problems.push('It gives no reason.');
   if (reason.length > 220) problems.push('The reason is too long.');
-  const banned = reason.match(MONEY_OR_LAW);
-  if (banned) problems.push(`The reason talks about money or the law (“${banned[0]}”).`);
+  const banned = moneyOrLaw(reason);
+  if (banned) problems.push(`The reason talks about money, blame or the law (“${banned}”).`);
 
-  // Any number in the reason has to come from the record. The item number doesn't count.
-  const { id, ...record } = factsFor(item);
-  const known = new Set(JSON.stringify(record).match(/\d+/g) ?? []);
-  for (const n of reason.match(/\d+/g) ?? []) {
-    if (!known.has(n)) problems.push(`The reason uses the number ${n}, which isn’t in the record.`);
+  // Any size or count in the reason has to be in the notes or the age, with the same unit.
+  // Ratings don't count, or a 10 cm burn rated 2 could be called "2 cm".
+  const known = amounts([item.moveIn.note, item.moveOut.note, item.age, item.what].join(' | '));
+  for (const a of amounts(reason)) {
+    const real = known.some((k) => k.number === a.number && (a.unit === -1 || k.unit === a.unit));
+    if (!real) problems.push(`The reason says ${a.text}, which isn’t in the notes or the age.`);
   }
   return problems;
 }
 
-// The photo check follows the same rule: no money and no law. It must also say something.
+// The photo check follows the same rule: no money, blame or law. It must also say something.
 export function checkPhotoAnswer(answer) {
   const problems = [];
   const text = `${answer.difference} ${answer.check_in_person}`;
   if (!String(answer.difference ?? '').trim() || !String(answer.check_in_person ?? '').trim()) problems.push('It left something out.');
-  if (MONEY_OR_LAW.test(text)) problems.push('It talks about money or the law.');
+  if (moneyOrLaw(text)) problems.push('It talks about money, blame or the law.');
   return problems;
 }

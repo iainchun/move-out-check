@@ -124,7 +124,12 @@ app.post('/api/suggest', async (req, res) => {
 
 app.put('/api/items/:id/decision', (req, res) => {
   const item = findItem(req);
-  const { label, reason = '' } = req.body;
+  const { label, reason = '', seen } = req.body;
+  // The screen says which rating and note the person was looking at. If someone has
+  // changed them since, on the phone for example, the person has to look again.
+  if (!item.moveOut || seen?.rating !== item.moveOut.rating || seen?.note !== item.moveOut.note) {
+    throw new Problem(`${item.what} was changed on another screen. Here is the latest. Choose the label again.`, 409);
+  }
   if (label !== null && !Object.hasOwn(LABELS, label)) throw new Problem('Choose one of the three labels.');
   const { status } = compareItem(item);
   if (status !== 'worse' && status !== 'same') throw new Problem('This item doesn’t need a label.');

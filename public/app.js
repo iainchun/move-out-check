@@ -2,7 +2,9 @@
 // which always comes from the server.
 
 let setup; let data; let step = 'load'; let room; let busy = false; let lastRun = null;
-const reasons = {};
+let reasons = {}; // reasons being typed on the What changed screen
+let drafts = {}; // notes typed before a rating was chosen
+let cards = []; // the walk-through cards on screen
 const NAMES = { load: 'Move-in', walk: 'Walk-through', changes: 'What changed', report: 'Report' };
 
 // ---------- Small helpers ----------
@@ -35,9 +37,12 @@ async function call(method, url, body, type = 'application/json') {
     });
   } catch { throw new Error('Can’t reach the app. Check that it’s still running, then try again.'); }
   const reply = await res.json().catch(() => ({ error: 'Something went wrong. Try again.' }));
-  if (!res.ok) throw new Error(reply.error);
+  if (!res.ok) throw Object.assign(new Error(reply.error), { status: res.status });
   return reply;
 }
+
+// Keeps the newest record. A slow reply can arrive after a newer one, so it's ignored.
+function take(next) { if (!data || next.version >= data.version) data = next; }
 
 // Runs something that may fail, and shows the problem if it does.
 async function attempt(work) {
@@ -70,14 +75,14 @@ function photoBox(item, when, redraw) {
     return h('span', { class: 'photo' },
       h('img', { src: `/photos/${name}`, alt: `${which} photo of ${item.what}` }),
       h('button', { type: 'button', 'aria-label': `Remove the ${which} photo of ${item.what}`, onclick: () => attempt(async () => {
-        data = await call('DELETE', `/api/items/${item.id}/photos/${when}`); redraw();
+        take(await call('DELETE', `/api/items/${item.id}/photos/${when}`)); redraw();
       }) }, 'Remove'));
   }
   return h('label', { class: 'photo add' }, `Add ${which} photo`,
     h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', 'aria-label': `Add ${which} photo of ${item.what}`, onchange: (e) => attempt(async () => {
       if (!e.target.files[0]) return;
       const jpeg = await toJpeg(e.target.files[0]);
-      data = await call('PUT', `/api/items/${item.id}/photos/${when}`, jpeg, 'image/jpeg'); redraw();
+      take(await call('PUT', `/api/items/${item.id}/photos/${when}`, jpeg, 'image/jpeg')); redraw();
     }) }));
 }
 
@@ -88,7 +93,7 @@ async function loadFile(file) {
   if (data && !window.confirm('Loading a file starts a new inspection and clears this one. Continue?')) return;
   await attempt(async () => {
     data = await call('POST', '/api/load', await file.arrayBuffer(), 'application/octet-stream');
-    room = undefined; lastRun = null; Object.keys(reasons).forEach((k) => delete reasons[k]); draw();
+    room = undefined; lastRun = null; reasons = {}; drafts = {}; draw();
     say(`Loaded ${data.items.length} items in ${rooms().length} rooms.`);
   });
 }
@@ -127,10 +132,19 @@ function drawLoad() {
 
 // ---------- Step 2: the walk-through ----------
 
+// Waits until every card on screen is saved. False if one couldn't be, so nothing typed is lost.
+async function allSaved() {
+  return (await Promise.all(cards.map((finish) => finish()))).every(Boolean);
+}
+async function openRoom(next) {
+  if (!(await allSaved())) return;
+  room = next; draw(); window.scrollTo({ top: 0 });
+}
+
 function drawWalk() {
   if (!rooms().includes(room)) room = rooms().find((r) => itemsIn(r).some((i) => !i.moveOut)) ?? rooms()[0];
   const tabs = h('div', { class: 'roomtabs' });
-  const fillTabs = () => tabs.replaceChildren(...rooms().map((r) => h('button', { 'aria-current': r === room ? 'true' : null, onclick: () => { room = r; draw(); } },
+  const fillTabs = () => tabs.replaceChildren(...rooms().map((r) => h('button', { 'aria-current': r === room ? 'true' : null, onclick: () => openRoom(r) },
     r, h('span', {}, `${itemsIn(r).filter((i) => i.moveOut).length} of ${itemsIn(r).length} done`))));
   fillTabs();
   requestAnimationFrame(() => { const now = tabs.querySelector('[aria-current]'); if (now) tabs.scrollLeft = now.offsetLeft - tabs.offsetLeft - 8; });
@@ -141,8 +155,8 @@ function drawWalk() {
     tabs, h('h1', { style: 'margin-bottom:12px' }, room), itemsIn(room).map((i) => walkCard(i, fillTabs)),
     h('details', { class: 'card' }, h('summary', {}, `Add an item to ${room}`),
       h('label', { class: 'field', for: 'newitem' }, 'What to check'), nameBox,
-      h('button', { class: 'btn', style: 'margin-top:10px', onclick: () => attempt(async () => { data = await call('POST', '/api/items', { room, what: nameBox.value }); draw(); }) }, 'Add item')),
-    h('button', { class: 'btn main', style: 'width:100%;justify-content:center', onclick: () => { if (next) { room = next; draw(); window.scrollTo({ top: 0 }); } else go('changes'); } }, next ? `Next room: ${next}` : 'See what changed'))];
+      h('button', { class: 'btn', style: 'margin-top:10px', onclick: () => attempt(async () => { if (!(await allSaved())) return; take(await call('POST', '/api/items', { room, what: nameBox.value })); draw(); }) }, 'Add item')),
+    h('button', { class: 'btn main', style: 'width:100%;justify-content:center', onclick: () => (next ? openRoom(next) : go('changes')) }, next ? `Next room: ${next}` : 'See what changed'))];
 }
 
 function walkCard(item, fillTabs) {
@@ -154,39 +168,68 @@ function walkCard(item, fillTabs) {
   const note = h('textarea', { id: `note${id}`, maxlength: 500 });
   const hint = h('p', { class: 'hint' });
   const photo = h('div', {});
-  note.value = item.moveOut?.note ?? '';
+  // The rating on screen: a number, null for "couldn't check it", or undefined if none is chosen yet.
+  let rating = item.moveOut?.rating;
+  let saved = item.moveOut; // what the server has
+  let saving = null; // the save that's on its way, if any
   let timer;
+  note.value = item.moveOut?.note ?? drafts[id] ?? '';
 
-  async function save(rating) {
+  const typed = () => note.value.trim();
+  const isSaved = () => Boolean(saved) && saved.rating === rating && saved.note === typed();
+
+  // One save at a time for each item. If the person taps or types while a save is on
+  // its way, it saves again. "Saved" only shows once the server has what's on screen.
+  function save() {
     clearTimeout(timer);
-    status.textContent = 'Saving';
-    try {
-      data = await call('PUT', `/api/items/${id}/move-out`, { rating, note: note.value });
-      status.textContent = 'Saved'; say(''); fill(); fillTabs();
-    } catch (e) { status.textContent = 'Not saved'; say(e.message, true); }
+    saving ??= (async () => {
+      status.textContent = 'Saving';
+      try {
+        while (!isSaved()) {
+          const sent = { rating, note: typed() };
+          take(await call('PUT', `/api/items/${id}/move-out`, sent));
+          saved = sent;
+        }
+        delete drafts[id];
+        status.textContent = 'Saved'; say(''); show(); fillTabs();
+        return true;
+      } catch (e) {
+        status.textContent = 'Not saved'; say(e.message, true);
+        return false;
+      } finally { saving = null; }
+    })();
+    return saving;
   }
-  function fill() {
-    const now = find(id); const out = now.moveOut;
-    card.classList.toggle('done', Boolean(out));
-    scale.replaceChildren(...[5, 4, 3, 2, 1].map((n) => h('button', { type: 'button', 'aria-pressed': String(out?.rating === n), class: out?.rating === n ? `r${n}` : '', onclick: () => save(n) }, h('b', {}, String(n)), setup.ratings[n])));
-    skip.setAttribute('aria-pressed', String(Boolean(out) && out.rating === null));
-    hint.textContent = now.change.status === 'worse' && !out.note ? 'It got worse. Add a note so the AI has something to go on.' : '';
-    photo.replaceChildren(photoBox(now, 'moveOut', fill));
+  function choose(n) { rating = n; show(); save(); }
+
+  function show() {
+    card.classList.toggle('done', Boolean(saved));
+    scale.replaceChildren(...[5, 4, 3, 2, 1].map((n) => h('button', { type: 'button', 'aria-pressed': String(rating === n), class: rating === n ? `r${n}` : '', onclick: () => choose(n) }, h('b', {}, String(n)), setup.ratings[n])));
+    skip.setAttribute('aria-pressed', String(rating === null));
+    showHint();
   }
-  skip.addEventListener('click', () => save(null));
-  // Save the note shortly after typing stops, once there's a rating to go with it.
-  note.addEventListener('input', () => { clearTimeout(timer); if (find(id).moveOut) timer = setTimeout(() => save(find(id).moveOut.rating), 700); });
-  note.addEventListener('blur', () => {
-    const out = find(id)?.moveOut;
-    if (out && out.note !== note.value.trim()) save(out.rating);
-    if (!out && note.value.trim()) hint.textContent = 'Choose a rating to save this note.';
+  function showHint() {
+    const gotWorse = rating && item.moveIn?.rating && rating < item.moveIn.rating;
+    if (rating === undefined && typed()) hint.textContent = 'Choose a rating to save this note.';
+    else hint.textContent = gotWorse && !typed() ? 'It got worse. Add a note so the AI has something to go on.' : '';
+  }
+  const showPhoto = () => photo.replaceChildren(photoBox(find(id), 'moveOut', showPhoto));
+
+  skip.addEventListener('click', () => choose(null));
+  note.addEventListener('input', () => {
+    showHint();
+    if (rating === undefined) { drafts[id] = note.value; return; }
+    status.textContent = 'Not saved yet';
+    clearTimeout(timer); timer = setTimeout(save, 700); // shortly after typing stops
   });
+  note.addEventListener('blur', () => { if (rating !== undefined && !isSaved()) save(); });
+  cards.push(async () => rating === undefined || isSaved() || save());
 
   card.append(h('h3', {}, item.what),
     h('p', { class: 'was' }, item.moveIn ? `At move-in: ${words(item.moveIn.rating)}.${item.moveIn.note ? ` ${item.moveIn.note}.` : ''}` : 'Not in the move-in record.'),
     scale, h('div', { class: 'under' }, skip, status),
     h('label', { class: 'field', for: `note${id}` }, 'Note'), note, hint, h('div', { class: 'cardfoot' }, photo));
-  fill();
+  show(); showPhoto();
   return card;
 }
 
@@ -220,12 +263,22 @@ async function askForLabels() {
   busy = true; draw();
   await attempt(async () => {
     lastRun = await call('POST', '/api/suggest');
-    data = lastRun.inspection;
+    take(lastRun.inspection);
   });
   busy = false; draw();
 }
 
-const decide = (item, label, reason) => attempt(async () => { data = await call('PUT', `/api/items/${item.id}/decision`, { label, reason }); draw(); });
+// Sends the label with the rating and note the person was looking at. If those have
+// changed on another screen, the app shows the latest and asks again.
+async function decide(item, label, reason) {
+  try {
+    take(await call('PUT', `/api/items/${item.id}/decision`, { label, reason, seen: item.moveOut }));
+    delete reasons[item.id]; say(''); draw();
+  } catch (e) {
+    if (e.status === 409) { delete reasons[item.id]; data = await call('GET', '/api/inspection').catch(() => data); draw(); }
+    say(e.message, true);
+  }
+}
 
 function callBox(item) {
   const s = item.suggestion;
@@ -235,10 +288,11 @@ function callBox(item) {
       h('div', { class: `chosen ${label ?? 'none'}` }, label ? setup.labels[label].name : 'Nothing new'),
       h('p', {}, agreed ? 'You agreed with the AI.' : s?.ok ? `You changed this. The AI suggested ${s.label ? setup.labels[s.label].name.toLowerCase() : 'nothing new'}.` : 'You chose this.'),
       reason && h('p', {}, reason),
-      h('button', { class: 'link', onclick: () => attempt(async () => { data = await call('DELETE', `/api/items/${item.id}/decision`); draw(); }) }, 'Change'));
+      h('button', { class: 'link', onclick: () => attempt(async () => { take(await call('DELETE', `/api/items/${item.id}/decision`)); draw(); }) }, 'Change'));
   }
-  // Remember a half-typed reason when the screen redraws.
-  const why = h('input', { type: 'text', id: `why${item.id}`, maxlength: 300, value: reasons[item.id] ?? '', oninput: (e) => { reasons[item.id] = e.target.value; } });
+  // Remember a half-typed reason when the screen redraws, but only for the note it was about.
+  const typed = reasons[item.id]?.about === item.moveOut.note ? reasons[item.id].text : '';
+  const why = h('input', { type: 'text', id: `why${item.id}`, maxlength: 300, value: typed, oninput: (e) => { reasons[item.id] = { about: item.moveOut.note, text: e.target.value }; } });
   const choices = Object.entries(setup.labels).map(([key, l]) => h('button', { class: `choice ${key} ${s?.label === key ? 'suggested' : ''}`, title: l.rule, onclick: () => decide(item, key, why.value) },
     l.name, s?.label === key && h('small', {}, 'AI suggests this')));
   if (item.change.status === 'same') {
@@ -263,21 +317,21 @@ function changeCard(item, withCall) {
     h('div', {}, h('h3', {}, item.what), h('p', { class: 'soft' }, item.room),
       item.moveOut?.rating === 1 && h('p', { class: 'warnline' }, 'Unsafe. Fix this first.'),
       item.change.status === 'cannot' && h('p', { class: 'flagline' }, `${item.change.why}, so it can’t be compared.`),
-      item.needsDecision && item.change.status === 'same' && h('p', { class: 'flagline' }, item.suggestion?.ok ? 'Same rating, but the note describes something new.' : 'Same rating, but there’s a move-out note. Compare the two notes.'),
+      item.needsDecision && item.change.status === 'same' && h('p', { class: 'flagline' }, !item.suggestion?.ok ? 'Same rating, but there’s a move-out note. Compare the two notes.' : item.suggestion.newProblem ? 'Same rating, but the AI thinks the note describes something new.' : 'Same rating, and the AI thinks nothing is new. Check the two notes yourself.'),
       h('div', { class: 'notes' },
         item.moveIn?.note && h('p', {}, h('span', {}, 'Move-in: '), item.moveIn.note),
         item.moveOut?.note && h('p', {}, h('span', {}, 'Move-out: '), noteWith(item.moveOut.note, item.suggestion?.evidence)),
         item.age && withCall && h('p', {}, h('span', {}, 'Age at move-in: '), item.age)),
       (withCall || item.photos.moveIn || item.photos.moveOut) && h('div', { class: 'pair' }, photoBox(item, 'moveIn', redraw), photoBox(item, 'moveOut', redraw),
-        both && !check && setup.aiReady && h('button', { class: 'link', onclick: (e) => { e.target.disabled = true; e.target.textContent = 'Comparing photos'; attempt(async () => { data = await call('POST', `/api/items/${item.id}/compare-photos`); }).then(draw); } }, 'Ask AI to compare the photos')),
+        both && !check && setup.aiReady && h('button', { class: 'link', onclick: (e) => { e.target.disabled = true; e.target.textContent = 'Comparing photos'; attempt(async () => { take(await call('POST', `/api/items/${item.id}/compare-photos`)); }).then(draw); } }, 'Ask AI to compare the photos')),
       check && h('div', { class: 'photocheck' }, h('p', {}, h('strong', {}, 'AI photo check. '), check.same_thing === 'yes' ? '' : 'These may not show the same thing. ', check.difference), h('p', {}, `Check in person: ${check.check_in_person}`))),
     withCall && callBox(item));
 }
 
 function drawChanges() {
   const by = (s) => data.items.filter((i) => i.change.status === s);
-  const flagged = by('same').filter((i) => i.needsDecision || i.decision);
-  const same = by('same').filter((i) => !flagged.includes(i));
+  const flagged = by('same').filter((i) => i.needsAI);
+  const same = by('same').filter((i) => !i.needsAI);
   const waiting = data.items.filter((i) => i.needsAI && !i.suggestion && !i.decision).length;
   const s = data.summary;
   const group = (title, items, withCall) => items.length > 0 && [h('h2', { class: 'group' }, title), items.map((i) => changeCard(i, withCall))];
@@ -293,8 +347,8 @@ function drawChanges() {
     lastRun && h('div', { class: 'panel', style: 'margin-top:0' }, h('h3', {}, `The app checked ${lastRun.checked} AI answers`),
       lastRun.caught.length === 0 ? h('p', {}, 'All of them quoted the note correctly and passed the other checks.')
         : h('ul', {}, lastRun.caught.map((c) => h('li', {}, `${c.what} (${c.room}), try ${c.attempt}: ${c.problems.join(' ')}`)))),
-    group('Same rating, but something may be new', flagged, true), group('Got worse', by('worse'), true), group('Can’t be compared', by('cannot'), false),
-    group('Got better', by('better'), false), group('Same rating, and the AI found nothing new in the note', same.filter((i) => i.needsAI), true), group('Same on both dates', same.filter((i) => !i.needsAI), false),
+    group('Same rating, with a move-out note to check', flagged, true), group('Got worse', by('worse'), true), group('Can’t be compared', by('cannot'), false),
+    group('Got better', by('better'), false), group('Same on both dates', same, false),
   ];
 }
 
@@ -309,7 +363,7 @@ function drawReport() {
   return [
     h('div', { class: 'intro' },
       h('div', {}, h('h1', {}, 'Report'), h('p', {}, left.length ? `This is a draft. Still to do: ${left.join(' and ')}.` : 'Every item is done and a person chose every label.'),
-        h('p', { class: 'soft' }, `${bothPhotos} item${bothPhotos === 1 ? ' has' : 's have'} photos from both dates.`)),
+        h('p', { class: bothPhotos < 3 ? 'flagline' : 'soft' }, `${bothPhotos} item${bothPhotos === 1 ? ' has' : 's have'} photos from both dates.${bothPhotos < 3 ? ' Photos make the report easier to trust, so add more if you can.' : ''}`)),
       h('div', { class: 'actions' }, h('a', { class: 'btn', href: '/report', target: '_blank' }, 'Open to print or save as PDF'),
         h('button', { class: 'btn main', disabled: left.length > 0, onclick: () => attempt(async () => { const r = await call('POST', '/api/report'); say(`Saved the finished report to ${r.file}.`); }) }, 'Save the finished report'))),
     h('iframe', { src: '/report', title: 'The report' }), results,
@@ -330,11 +384,13 @@ function aiResults(r) {
 function draw() {
   document.querySelector('#plate').replaceChildren(...(data ? [h('b', {}, data.unit || '?'), h('span', {}, data.building || 'Apartment', h('br'), `Left ${data.movedOut || 'date not given'}`)] : [h('b', {}, 'Move-out check')]));
   document.querySelector('#steps').replaceChildren(...Object.entries(NAMES).map(([key, name]) => h('button', { 'aria-current': key === step ? 'step' : null, disabled: !data && key !== 'load', onclick: () => go(key) }, name)));
+  cards = [];
   const screens = { load: drawLoad, walk: drawWalk, changes: drawChanges, report: drawReport };
   document.querySelector('#screen').replaceChildren(...screens[step]().flat(3).filter(Boolean));
 }
 
 async function go(next) {
+  if (!(await allSaved())) return;
   step = next; window.location.hash = next;
   // Fetch again, so notes typed on the phone show up on the computer.
   await attempt(async () => { data = await call('GET', '/api/inspection'); });
