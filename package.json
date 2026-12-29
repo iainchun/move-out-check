@@ -1,0 +1,19 @@
+{
+  "name": "move-out-check",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Compares an apartment at move-in and move-out. Hackathon entry.",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/rules.test.js",
+    "check-ai": "node tests/check-ai.js",
+    "practice-fill": "node tests/practice-fill.js"
+  },
+  "engines": { "node": ">=20.12" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "express": "^5.3.0",
+    "read-excel-file": "^9.3.33"
+  }
+}
