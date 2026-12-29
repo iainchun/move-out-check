@@ -26,7 +26,7 @@ key.extra.forEach((e, n) => items.push({
 const { results, caught } = await suggestLabels(items);
 const cases = items.map((i) => {
   const r = results.get(i.id);
-  const got = r.ok ? r.label ?? 'none' : 'failed the checks';
+  const got = r.ok ? r.label ?? 'none' : 'Failed the checks';
   return {
     id: i.id, what: i.what, note: i.moveOut.note, expected: i.key.expected, got,
     right: got === i.key.expected, alsoOk: (i.key.alsoOk ?? []).includes(got),

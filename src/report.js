@@ -18,6 +18,8 @@ function photo(item, when) {
 const photos = (item) => (item.photos.moveIn || item.photos.moveOut
   ? `<div class="photos">${photo(item, 'moveIn')}${photo(item, 'moveOut')}</div>` : '');
 
+const seen = (record) => `${rating(record?.rating)}${record?.note ? `<br>${esc(record.note)}` : ''}`;
+
 function side(title, record) {
   return `<div class="side"><h4>${title}</h4><p>${rating(record?.rating)}</p>${record?.note ? `<p class="note">${esc(record.note)}</p>` : ''}</div>`;
 }
@@ -29,7 +31,7 @@ function labelled(item) {
     <header><h3>${esc(item.what)}</h3>
     ${label ? `<span class="label ${label}">${LABELS[label].name}</span>` : '<span class="label none">Not labelled yet</span>'}</header>
     ${item.moveOut.rating === 1 ? '<p class="unsafe">Unsafe. Fix this first.</p>' : ''}
-    ${compareItem(item).status === 'same' ? '<p class="flag">Same rating on both dates, but the move-out note describes something new.</p>' : ''}
+    ${compareItem(item).status === 'same' ? `<p class="flag">${label ? 'Same rating on both dates, but the move-out note describes something new.' : 'Same rating on both dates, but there’s a move-out note to compare.'}</p>` : ''}
     <div class="sides">${side('Move-in', item.moveIn)}${side('Move-out', item.moveOut)}</div>
     ${why ? `<p><b>Why:</b> ${esc(why)}</p>` : ''}
     ${photos(item)}
@@ -50,7 +52,7 @@ export function buildReport(inspection) {
   const isLabelled = (i) => status(i) === 'worse' || Boolean(finalLabel(i)) || needsDecision(i);
   const worse = items.filter(isLabelled);
   const lower = worse.filter((i) => status(i) === 'worse');
-  const extra = worse.filter((i) => status(i) === 'same');
+  const extra = worse.filter((i) => status(i) === 'same' && finalLabel(i));
   const cannot = items.filter((i) => status(i) === 'cannot');
   const better = items.filter((i) => status(i) === 'better');
   const same = items.filter((i) => status(i) === 'same' && !isLabelled(i));
@@ -85,11 +87,11 @@ ${draft ? `<p class="draft"><b>Draft.</b> ${undecided} item${undecided === 1 ? '
 <h2>In short</h2>
 <p>${items.length} items. ${lower.length} got a lower rating${extra.length ? ` and ${extra.length} kept the same rating but ${extra.length === 1 ? 'has' : 'have'} something new` : ''}. ${better.length} got better, ${same.length} didn’t change and ${cannot.length} can’t be compared.</p>
 <p>Labels: ${count('normal_wear')} normal wear, ${count('damage')} damage, ${count('maintenance')} maintenance${undecided ? `, ${undecided} still to choose` : ''}.</p>
-${fix.length ? `<h2>To fix, most urgent first</h2>${table(['Item', 'Room', 'Move-out rating', 'What was seen'], fix.map((i) => [esc(i.what), esc(i.room), rating(i.moveOut.rating), esc(i.moveOut.note)]))}` : ''}
+${fix.length ? `<h2>Maintenance and safety, most urgent first</h2>${table(['Item', 'Room', 'Move-out rating', 'What was seen'], fix.map((i) => [esc(i.what), esc(i.room), rating(i.moveOut.rating), esc(i.moveOut.note)]))}` : ''}
 ${worse.length ? `<h2>What got worse</h2>${byRoom(worse, labelled)}` : ''}
-${cannot.length ? `<h2>Can’t be compared</h2>${table(['Item', 'Room', 'Why', 'Notes'], cannot.map((i) => [esc(i.what), esc(i.room), esc(compareItem(i).why), [i.moveIn?.note && `Move-in: ${esc(i.moveIn.note)}`, i.moveOut?.note && `Move-out: ${esc(i.moveOut.note)}`].filter(Boolean).join('<br>')]))}${cannot.map(photos).join('')}` : ''}
+${cannot.length ? `<h2>Can’t be compared</h2>${table(['Item', 'Room', 'Why', 'Move-in', 'Move-out'], cannot.map((i) => [esc(i.what), esc(i.room), esc(compareItem(i).why), seen(i.moveIn), seen(i.moveOut)]))}${cannot.map(photos).join('')}` : ''}
 ${better.length ? `<h2>What got better</h2>${table(['Item', 'Room', 'Move-in', 'Move-out', 'Note'], better.map((i) => [esc(i.what), esc(i.room), rating(i.moveIn.rating), rating(i.moveOut.rating), esc(i.moveOut.note)]))}${better.map(photos).join('')}` : ''}
-${same.length ? `<h2>No change</h2>${table(['Item', 'Room', 'Rating'], same.map((i) => [esc(i.what), esc(i.room), rating(i.moveOut.rating)]))}${same.map(photos).join('')}` : ''}
+${same.length ? `<h2>No change</h2>${table(['Item', 'Room', 'Move-in', 'Move-out'], same.map((i) => [esc(i.what), esc(i.room), seen(i.moveIn), seen(i.moveOut)]))}${same.map(photos).join('')}` : ''}
 <p class="foot">A person chose every label in this report. Labels describe condition only. They don’t decide who pays and they aren’t legal advice. The apartment, the tenant and the results are made up.</p>
 </main></body></html>`;
 }

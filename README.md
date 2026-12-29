@@ -9,7 +9,7 @@ When a tenant leaves, a property manager has to compare the apartment with how i
 1. **Move-in.** Load the Excel file. The app reads the Move-in tab and shows it by room. Add move-in photos.
 2. **Walk-through.** Go room by room on a phone. Tap a rating, type a note, take a photo. It saves as you go.
 3. **What changed.** Plain rules compare the ratings. The AI reads the notes and suggests labels. You agree or choose a different one.
-4. **Report.** A web page with the labels a person chose, photos from both dates, and a to-do list with the most urgent repairs first. Save it, or print it as a PDF.
+4. **Report.** A web page with the labels a person chose, photos from both dates, and a maintenance and safety list with the most urgent items first. Save it, or print it as a PDF.
 
 ## Start it
 
@@ -23,7 +23,7 @@ npm start
 
 Paste your key into `.env` before `npm start`. Then open http://localhost:3000 and load `samples/project-2-sample-data.xlsx`.
 
-To use a phone, connect it to the same Wi-Fi and open the address that the app prints when it starts. There is no sign-in, so anyone on that Wi-Fi can open it.
+To use a phone, connect it to the same Wi-Fi and open the address that the app prints when it starts. If your computer asks whether to allow incoming connections, allow it. There is no sign-in, so anyone on that Wi-Fi can open the app.
 
 Without a key, everything works except the AI suggestions. You can still choose labels yourself.
 
@@ -31,7 +31,7 @@ Without a key, everything works except the AI suggestions. You can still choose 
 
 **What changed is never up to the AI.** Code compares the two ratings. If one is missing, the item is listed as "can't be compared".
 
-The AI (Claude) does the part that rules can't: it reads the notes and judges whether "worn thin along the walkway" on a nine-year-old carpet is wear or damage. It also reads the notes on items whose rating stayed the same. In the sample data, the bathroom sink is rated 4 on both dates, but the move-out note says there is a new chip.
+The AI (Claude) does the part that rules can't: it reads the notes and judges whether "worn thin along the walkway" on a nine-year-old carpet is wear or damage. It also reads the notes on items whose rating stayed the same. In the sample data, the bathroom sink is rated 4 on both dates, but the move-out note says there is a new chip. The report can't be finished until the AI or a person has read that note.
 
 Every answer is checked by code before anyone sees it (`src/checks.js`):
 
@@ -40,11 +40,13 @@ Every answer is checked by code before anyone sees it (`src/checks.js`):
 - It can't mention money, who pays, or the law.
 - An item that got worse must get exactly one of the three labels.
 
+The quote must be whole words, and the item's own number doesn't count as part of the record.
+
 An answer that fails goes back to the AI once. If it fails again, no suggestion is shown and the person labels the item. When two labels are both reasonable, the AI has to say so, and the item is marked as a close call.
 
 **Measuring it.** `npm run check-ai` runs the AI on the sample items plus 12 extra made-up ones, and compares it with the answers in `tests/answer-key.json`. It saves every result, right or wrong, in `tests/ai-results.json`, and the Report page shows the score.
 
-**Extra: photo check.** When an item has a photo from both dates, the AI can describe the difference and name one thing to check in person. It never sets a label.
+**Extra: photo check.** When an item has a photo from both dates, the AI can describe the difference and name one thing to check in person. It never sets a label, and an answer that mentions money or the law isn't shown.
 
 ## What doesn't work yet
 
@@ -82,4 +84,4 @@ The apartment, the tenant, the ratings and the notes come from the sample file a
 
 - Claude, by Anthropic: suggests the labels, and wrote the code with a person directing and checking it
 - [Express](https://expressjs.com), [read-excel-file](https://www.npmjs.com/package/read-excel-file) and the [Anthropic SDK](https://www.npmjs.com/package/@anthropic-ai/sdk)
-- Barlow typeface, by The Barlow Project Authors, under the SIL Open Font License (see `public/fonts`)
+- Barlow typeface, by The Barlow Project Authors. Its own font licence is in `public/fonts` and covers only the font. This repo has no open-source licence.

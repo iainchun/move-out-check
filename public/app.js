@@ -74,7 +74,7 @@ function photoBox(item, when, redraw) {
       }) }, 'Remove'));
   }
   return h('label', { class: 'photo add' }, `Add ${which} photo`,
-    h('input', { type: 'file', accept: 'image/*', 'aria-label': `Add ${which} photo of ${item.what}`, onchange: (e) => attempt(async () => {
+    h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', 'aria-label': `Add ${which} photo of ${item.what}`, onchange: (e) => attempt(async () => {
       if (!e.target.files[0]) return;
       const jpeg = await toJpeg(e.target.files[0]);
       data = await call('PUT', `/api/items/${item.id}/photos/${when}`, jpeg, 'image/jpeg'); redraw();
@@ -211,7 +211,8 @@ function fall(before, after) {
 
 // Shows a note with the words the AI relied on highlighted.
 function noteWith(note, quote) {
-  const at = quote ? note.toLowerCase().indexOf(quote.toLowerCase()) : -1;
+  const plain = (s) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/[“”]/g, '"');
+  const at = quote ? plain(note).indexOf(plain(quote)) : -1;
   return at === -1 ? [note] : [note.slice(0, at), h('mark', {}, note.slice(at, at + quote.length)), note.slice(at + quote.length)];
 }
 
@@ -240,7 +241,10 @@ function callBox(item) {
   const why = h('input', { type: 'text', id: `why${item.id}`, maxlength: 300, value: reasons[item.id] ?? '', oninput: (e) => { reasons[item.id] = e.target.value; } });
   const choices = Object.entries(setup.labels).map(([key, l]) => h('button', { class: `choice ${key} ${s?.label === key ? 'suggested' : ''}`, title: l.rule, onclick: () => decide(item, key, why.value) },
     l.name, s?.label === key && h('small', {}, 'AI suggests this')));
-  if (item.change.status === 'same') choices.push(h('button', { class: 'choice', onclick: () => decide(item, null, why.value) }, 'Nothing new'));
+  if (item.change.status === 'same') {
+    const agrees = s?.ok && s.label === null;
+    choices.push(h('button', { class: `choice ${agrees ? 'suggested normal_wear' : ''}`, onclick: () => decide(item, null, why.value) }, 'Nothing new', agrees && h('small', {}, 'AI suggests this')));
+  }
   return h('div', { class: 'call' },
     s?.ok && h('p', { style: 'margin-top:0' }, s.reason),
     s?.ok && s.otherLabel && h('p', { class: 'flagline' }, `Close call. It could also be ${setup.labels[s.otherLabel].name.toLowerCase()}.`),
@@ -259,7 +263,7 @@ function changeCard(item, withCall) {
     h('div', {}, h('h3', {}, item.what), h('p', { class: 'soft' }, item.room),
       item.moveOut?.rating === 1 && h('p', { class: 'warnline' }, 'Unsafe. Fix this first.'),
       item.change.status === 'cannot' && h('p', { class: 'flagline' }, `${item.change.why}, so it can’t be compared.`),
-      item.change.status === 'same' && item.suggestion?.newProblem && h('p', { class: 'flagline' }, 'Same rating, but the note describes something new.'),
+      item.needsDecision && item.change.status === 'same' && h('p', { class: 'flagline' }, item.suggestion?.ok ? 'Same rating, but the note describes something new.' : 'Same rating, but there’s a move-out note. Compare the two notes.'),
       h('div', { class: 'notes' },
         item.moveIn?.note && h('p', {}, h('span', {}, 'Move-in: '), item.moveIn.note),
         item.moveOut?.note && h('p', {}, h('span', {}, 'Move-out: '), noteWith(item.moveOut.note, item.suggestion?.evidence)),
@@ -272,7 +276,7 @@ function changeCard(item, withCall) {
 
 function drawChanges() {
   const by = (s) => data.items.filter((i) => i.change.status === s);
-  const flagged = by('same').filter((i) => i.suggestion?.newProblem || i.decision);
+  const flagged = by('same').filter((i) => i.needsDecision || i.decision);
   const same = by('same').filter((i) => !flagged.includes(i));
   const waiting = data.items.filter((i) => i.needsAI && !i.suggestion && !i.decision).length;
   const s = data.summary;
@@ -288,9 +292,9 @@ function drawChanges() {
       h('span', {}, h('b', {}, String(s.undecided)), 'waiting for you')),
     lastRun && h('div', { class: 'panel', style: 'margin-top:0' }, h('h3', {}, `The app checked ${lastRun.checked} AI answers`),
       lastRun.caught.length === 0 ? h('p', {}, 'All of them quoted the note correctly and passed the other checks.')
-        : h('ul', {}, lastRun.caught.map((c) => h('li', {}, `${c.what}, try ${c.attempt}: ${c.problems.join(' ')}`)))),
+        : h('ul', {}, lastRun.caught.map((c) => h('li', {}, `${c.what} (${c.room}), try ${c.attempt}: ${c.problems.join(' ')}`)))),
     group('Same rating, but something may be new', flagged, true), group('Got worse', by('worse'), true), group('Can’t be compared', by('cannot'), false),
-    group('Got better', by('better'), false), group('Same on both dates', same, false),
+    group('Got better', by('better'), false), group('Same rating, and the AI found nothing new in the note', same.filter((i) => i.needsAI), true), group('Same on both dates', same.filter((i) => !i.needsAI), false),
   ];
 }
 
@@ -299,11 +303,13 @@ function drawChanges() {
 function drawReport() {
   const s = data.summary;
   const left = [s.todo > 0 && `${s.todo} item${s.todo === 1 ? '' : 's'} not inspected yet`, s.undecided > 0 && `${s.undecided} label${s.undecided === 1 ? '' : 's'} for you to choose`].filter(Boolean);
+  const bothPhotos = data.items.filter((i) => i.photos.moveIn && i.photos.moveOut).length;
   const results = h('div', {});
   call('GET', '/api/ai-results').then((r) => { if (r) results.replaceChildren(aiResults(r)); }).catch(() => {});
   return [
     h('div', { class: 'intro' },
-      h('div', {}, h('h1', {}, 'Report'), h('p', {}, left.length ? `This is a draft. Still to do: ${left.join(' and ')}.` : 'Every item is done and a person chose every label.')),
+      h('div', {}, h('h1', {}, 'Report'), h('p', {}, left.length ? `This is a draft. Still to do: ${left.join(' and ')}.` : 'Every item is done and a person chose every label.'),
+        h('p', { class: 'soft' }, `${bothPhotos} item${bothPhotos === 1 ? ' has' : 's have'} photos from both dates.`)),
       h('div', { class: 'actions' }, h('a', { class: 'btn', href: '/report', target: '_blank' }, 'Open to print or save as PDF'),
         h('button', { class: 'btn main', disabled: left.length > 0, onclick: () => attempt(async () => { const r = await call('POST', '/api/report'); say(`Saved the finished report to ${r.file}.`); }) }, 'Save the finished report'))),
     h('iframe', { src: '/report', title: 'The report' }), results,
@@ -312,10 +318,11 @@ function drawReport() {
 
 function aiResults(r) {
   const misses = r.cases.filter((c) => !c.right);
+  const name = (key) => (key === 'none' ? 'Nothing new' : setup.labels[key]?.name ?? key);
   return h('section', { class: 'panel' }, h('h2', {}, 'How well does the AI do?'),
-    h('p', {}, `On ${r.total} test items, ${r.right} labels matched the answer key. Tested ${r.date} with ${r.model}.`),
-    misses.length > 0 && h('div', { class: 'scroll' }, h('table', {}, h('tr', {}, ['Item', 'Note', 'Answer key', 'AI said'].map((t) => h('th', {}, t))),
-      misses.map((c) => h('tr', {}, [c.what, c.note, c.expected, c.got].map((t) => h('td', {}, t)))))));
+    h('p', {}, `On ${r.total} test items, ${r.right} answers matched the answer key.${r.alsoOk ? ` ${r.alsoOk} more gave a second label that the key also accepts.` : ''} Tested ${r.date} with ${r.model}.`),
+    misses.length > 0 && h('div', { class: 'scroll' }, h('table', {}, h('tr', {}, ['Item', 'Note', 'Answer key', 'AI said', 'Result'].map((t) => h('th', {}, t))),
+      misses.map((c) => h('tr', {}, [c.what, c.note, name(c.expected), name(c.got), c.alsoOk ? 'Also accepted' : 'Wrong'].map((t) => h('td', {}, t)))))));
 }
 
 // ---------- Moving between steps ----------

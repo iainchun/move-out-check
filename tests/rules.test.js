@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readInspection, readMoveOutTab } from '../src/workbook.js';
 import { compareItem, needsAI, needsDecision, summary, todoList } from '../src/compare.js';
-import { checkAnswer } from '../src/checks.js';
+import { checkAnswer, checkPhotoAnswer } from '../src/checks.js';
 import { suggestLabels } from '../src/ai.js';
 
 const file = fs.readFileSync(path.join(import.meta.dirname, '../samples/project-2-sample-data.xlsx'));
@@ -59,6 +59,16 @@ test('a missing rating is never treated as better or worse', () => {
   assert.equal(needsDecision(item), false);
 });
 
+test('a same-rated item with a move-out note can’t slip through unread', async () => {
+  const { items } = await filledIn();
+  const sink = items.find((i) => i.id === 16);
+  assert.equal(needsDecision(sink), true); // nobody has read the note yet
+  assert.equal(needsDecision({ ...sink, suggestion: { ok: true, newProblem: false, label: null } }), false);
+  assert.equal(needsDecision({ ...sink, suggestion: { ok: true, newProblem: true, label: 'damage' } }), true);
+  assert.equal(needsDecision({ ...sink, decision: { label: null } }), false);
+  assert.equal(needsDecision(items.find((i) => i.id === 1)), false); // same rating, no note
+});
+
 test('unsafe items go on the to-do list first, whatever their label', async () => {
   const { items } = await filledIn();
   items.find((i) => i.id === 3).decision = { label: 'damage' };
@@ -77,6 +87,32 @@ test('checks catch a made-up quote, a made-up number, money talk and a missing l
   assert.match(checkAnswer(item, good(item, { reason: 'A 15 cm burn.' }))[0], /number 15/);
   assert.match(checkAnswer(item, good(item, { reason: 'The tenant should pay for this burn.' }))[0], /money or the law/);
   assert.match(checkAnswer(item, good(item, { label: 'none' }))[0], /needs one of the three labels/);
+});
+
+test('checks catch a scrap of a word used as a quote, and an item number used as a measurement', async () => {
+  const item = (await filledIn()).items.find((i) => i.id === 15);
+  assert.match(checkAnswer(item, good(item, { label: 'maintenance', evidence: 'a' }))[0], /too short/);
+  assert.match(checkAnswer(item, good(item, { label: 'maintenance', evidence: 'ater stai' }))[0], /isn’t in the move-out note/);
+  assert.match(checkAnswer(item, good(item, { label: 'maintenance', reason: 'A 15 cm stain.' }))[0], /number 15/);
+});
+
+test('the photo check can’t talk about money or the law either', () => {
+  const answer = { same_thing: 'yes', difference: 'A dark mark appears.', check_in_person: 'Feel the edge of the mark.' };
+  assert.deepEqual(checkPhotoAnswer(answer), []);
+  assert.equal(checkPhotoAnswer({ ...answer, check_in_person: 'Ask the tenant to pay.' }).length, 1);
+  assert.equal(checkPhotoAnswer({ ...answer, difference: ' ' }).length, 1);
+});
+
+test('good answers are kept when the second try can’t reach the AI', async () => {
+  const items = (await filledIn()).items.filter((i) => [4, 6].includes(i.id));
+  let calls = 0;
+  const { results } = await suggestLabels(items, async () => {
+    calls += 1;
+    if (calls === 2) throw new Error('no connection');
+    return { items: [good(items[0]), good(items[1], { evidence: 'words nobody wrote' })] };
+  });
+  assert.equal(results.get(4).ok, true);
+  assert.equal(results.get(6).ok, false);
 });
 
 test('a failed answer is sent back once, then left for a person', async () => {

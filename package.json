@@ -6,7 +6,7 @@
   "description": "Compares an apartment at move-in and move-out. Hackathon entry.",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test tests/rules.test.js",
+    "test": "node --test tests/rules.test.js tests/server.test.js",
     "check-ai": "node tests/check-ai.js",
     "practice-fill": "node tests/practice-fill.js"
   },

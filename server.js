@@ -39,8 +39,13 @@ function view() {
   };
 }
 
+// The address a phone can use. Wi-Fi and Ethernet come before VPNs and virtual networks.
 const phoneAddress = () => {
-  const address = Object.values(os.networkInterfaces()).flat().find((n) => n.family === 'IPv4' && !n.internal)?.address;
+  const real = /^(en|eth|wl|wi-?fi)/i;
+  const address = Object.entries(os.networkInterfaces())
+    .sort(([a], [b]) => real.test(b) - real.test(a))
+    .flatMap(([, list]) => list)
+    .find((n) => n.family === 'IPv4' && !n.internal)?.address;
   return address ? `http://${address}:${PORT}` : null;
 };
 
@@ -94,10 +99,15 @@ app.delete('/api/items/:id/photos/:when', (req, res) => {
   store.save();
   res.json(view());
 });
-app.get('/photos/:name', (req, res) => res.sendFile(store.photoPath(req.params.name)));
+app.get('/photos/:name', (req, res) => {
+  const file = store.photoPath(req.params.name);
+  if (!fs.existsSync(file)) throw new Problem('That photo isn’t here any more.', 404);
+  res.sendFile(file);
+});
 
 // Step 3: the AI suggests, a person decides.
 app.post('/api/suggest', async (req, res) => {
+  if (!store.get()) throw new Problem('Load the Excel file first.');
   if (!aiReady()) throw new Problem('The AI isn’t connected. Add your key to the .env file and restart, or choose the labels yourself.');
   const waiting = store.get().items.filter((i) => needsAI(i) && !i.suggestion && !i.decision);
   if (waiting.length === 0) return res.json({ inspection: view(), checked: 0, caught: [] });
@@ -115,7 +125,7 @@ app.post('/api/suggest', async (req, res) => {
 app.put('/api/items/:id/decision', (req, res) => {
   const item = findItem(req);
   const { label, reason = '' } = req.body;
-  if (label !== null && !(label in LABELS)) throw new Problem('Choose one of the three labels.');
+  if (label !== null && !Object.hasOwn(LABELS, label)) throw new Problem('Choose one of the three labels.');
   const { status } = compareItem(item);
   if (status !== 'worse' && status !== 'same') throw new Problem('This item doesn’t need a label.');
   if (status === 'worse' && label === null) throw new Problem('This item got worse, so it needs a label.');
@@ -167,7 +177,11 @@ app.use((error, req, res, next) => { // eslint-disable-line no-unused-vars
   return res.status(500).json({ error: ai ? `The AI service answered with an error (${error.status ?? 'no connection'}). Check your key and try again.` : error.message || 'Something went wrong. Try again.' });
 });
 
-app.listen(PORT, () => {
+app.listen(PORT, (error) => {
+  if (error) {
+    console.error(error.code === 'EADDRINUSE' ? `Port ${PORT} is already in use. Close the other app, or put PORT=3001 in .env and start again.` : error.message);
+    process.exit(1);
+  }
   console.log(`Open http://localhost:${PORT} on this computer.`);
   if (phoneAddress()) console.log(`On a phone on the same Wi-Fi, open ${phoneAddress()}`);
   console.log(aiReady() ? `AI is connected (${model()}).` : 'AI is not connected yet. Add ANTHROPIC_API_KEY to .env, then restart.');
