@@ -41,4 +41,13 @@ export function removePhoto(target, when) {
   delete target.photoCheck;
 }
 
+// The AI someone picked in the app. Kept apart from the inspection, so loading a new
+// file doesn't change it.
+const SETTINGS = path.join(DIR, 'settings.json');
+export const settings = fs.existsSync(SETTINGS) ? JSON.parse(fs.readFileSync(SETTINGS, 'utf8')) : {};
+export function saveSettings(changes) {
+  Object.assign(settings, changes);
+  fs.writeFileSync(SETTINGS, JSON.stringify(settings, null, 2));
+}
+
 export const readPhoto = (name) => fs.readFileSync(photoPath(name));

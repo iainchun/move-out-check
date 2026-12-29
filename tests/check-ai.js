@@ -1,14 +1,20 @@
-// Measures how well the AI does. Runs the real AI on a test set with a written
-// answer key, then saves every result, right or wrong. Run with: npm run check-ai
+// Measures how well each AI does. Runs every AI that has a key on the same test set,
+// compares it with a written answer key, and saves every result, right or wrong.
+// All of them:   npm run check-ai
+// Just one:      npm run check-ai -- gemini
 import fs from 'node:fs';
 import path from 'node:path';
 import { readInspection, readMoveOutTab } from '../src/workbook.js';
 import { needsAI } from '../src/compare.js';
-import { suggestLabels, aiReady, model } from '../src/ai.js';
+import { suggestLabels } from '../src/ai.js';
+import { PROVIDERS, connected, isConnected, modelFor } from '../src/providers.js';
 
 const here = (name) => path.join(import.meta.dirname, name);
 try { process.loadEnvFile(here('../.env')); } catch { /* no .env */ }
-if (!aiReady()) { console.error('Add ANTHROPIC_API_KEY to .env first.'); process.exit(1); }
+const only = process.argv[2];
+if (only && !isConnected(only)) { console.error(`“${only}” has no key in .env. Choose from: ${connected().join(', ') || 'none yet'}.`); process.exit(1); }
+const testing = only ? [only] : connected();
+if (testing.length === 0) { console.error('Add a key for Claude, Gemini or ChatGPT to .env first.'); process.exit(1); }
 
 const key = JSON.parse(fs.readFileSync(here('answer-key.json'), 'utf8'));
 const file = fs.readFileSync(here('../samples/project-2-sample-data.xlsx'));
@@ -23,19 +29,32 @@ key.extra.forEach((e, n) => items.push({
   moveIn: { rating: e.in[0], note: e.in[1] }, moveOut: { rating: e.out[0], note: e.out[1] }, key: e,
 }));
 
-const { results, caught } = await suggestLabels(items);
-const cases = items.map((i) => {
-  const r = results.get(i.id);
-  const got = r.ok ? r.label ?? 'none' : 'Failed the checks';
-  return {
-    id: i.id, what: i.what, note: i.moveOut.note, expected: i.key.expected, got,
-    right: got === i.key.expected, alsoOk: (i.key.alsoOk ?? []).includes(got),
-    closeCall: r.otherLabel, evidence: r.evidence, reason: r.reason,
-  };
-});
-const right = cases.filter((c) => c.right).length;
-const alsoOk = cases.filter((c) => c.alsoOk).length;
-fs.writeFileSync(here('ai-results.json'), JSON.stringify({ date: new Date().toISOString().slice(0, 10), model: model(), total: cases.length, right, alsoOk, caught, cases }, null, 2));
+const resultsFile = here('ai-results.json');
+const saved = fs.existsSync(resultsFile) ? JSON.parse(fs.readFileSync(resultsFile, 'utf8')) : { runs: {} };
 
-for (const c of cases) console.log(`${c.right ? 'right ' : c.alsoOk ? 'also ok' : 'WRONG '} ${c.what}: expected ${c.expected}, got ${c.got}`);
-console.log(`\n${right} of ${cases.length} matched the answer key. ${alsoOk} more chose a label the key also accepts. The checks caught ${caught.length} bad answers.`);
+for (const by of testing) {
+  const { name } = PROVIDERS[by];
+  console.log(`\n${name} (${modelFor(by)})`);
+  let run;
+  try { run = await suggestLabels(items, by); } catch (error) {
+    console.log(`Not tested. ${error.message}`);
+    process.exitCode = 1;
+    continue;
+  }
+  const cases = items.map((i) => {
+    const r = run.results.get(i.id);
+    const got = r.ok ? r.label ?? 'none' : 'Failed the checks';
+    return {
+      id: i.id, what: i.what, note: i.moveOut.note, expected: i.key.expected, got,
+      right: got === i.key.expected, alsoOk: (i.key.alsoOk ?? []).includes(got),
+      closeCall: r.otherLabel, evidence: r.evidence, reason: r.reason,
+    };
+  });
+  const right = cases.filter((c) => c.right).length;
+  const alsoOk = cases.filter((c) => c.alsoOk).length;
+  saved.runs[by] = { name, model: modelFor(by), date: new Date().toISOString().slice(0, 10), total: cases.length, right, alsoOk, caught: run.caught, cases };
+  fs.writeFileSync(resultsFile, JSON.stringify(saved, null, 2));
+
+  for (const c of cases) console.log(`${c.right ? 'right  ' : c.alsoOk ? 'also ok' : 'WRONG  '} ${c.what}: expected ${c.expected}, got ${c.got}`);
+  console.log(`${name}: ${right} of ${cases.length} matched the answer key. ${alsoOk} more chose a label the key also accepts. The checks caught ${run.caught.length} bad answers.`);
+}

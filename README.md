@@ -13,7 +13,7 @@ When a tenant leaves, a property manager has to compare the apartment with how i
 
 ## Start it
 
-You need [Node.js](https://nodejs.org) 20.12 or newer and an Anthropic API key.
+You need [Node.js](https://nodejs.org) 20.12 or newer and an API key for at least one of Claude, Gemini or ChatGPT. Gemini has a free tier.
 
 ```
 npm install
@@ -27,13 +27,25 @@ To use a phone, connect it to the same Wi-Fi and open the address that the app p
 
 Without a key, everything works except the AI suggestions. You can still choose labels yourself.
 
+### Choosing an AI
+
+| AI | Line in `.env` | Get a key |
+|---|---|---|
+| Claude | `ANTHROPIC_API_KEY` | https://platform.claude.com/keys/api-keys |
+| Gemini | `GEMINI_API_KEY` | https://aistudio.google.com/apikey |
+| ChatGPT | `OPENAI_API_KEY` | https://platform.openai.com/api-keys |
+
+The company decides which AIs are available by adding their keys, and can set the one to start with (`AI=gemini`). The person using the app picks one on the What changed screen. If they switch, the new AI can suggest labels for anything they haven't decided yet. Keys stay on the computer that runs the app and are never sent to the browser.
+
+The notes and any photos you ask an AI to compare are sent to that AI's company. Check its terms before using real records. On Gemini's free tier, Google can use what you send to improve its products.
+
 ## What the AI does, and what checks it
 
 **What changed is never up to the AI.** Code compares the two ratings. If one is missing, the item is listed as "can't be compared".
 
-The AI (Claude) does the part that rules can't: it reads the notes and judges whether "worn thin along the walkway" on a nine-year-old carpet is wear or damage. It also reads the notes on items whose rating stayed the same. In the sample data, the bathroom sink is rated 4 on both dates, but the move-out note says there is a new chip. The report can't be finished until a person has looked at that note, even if the AI says nothing is new.
+The AI does the part that rules can't: it reads the notes and judges whether "worn thin along the walkway" on a nine-year-old carpet is wear or damage. It also reads the notes on items whose rating stayed the same. In the sample data, the bathroom sink is rated 4 on both dates, but the move-out note says there is a new chip. The report can't be finished until a person has looked at that note, even if the AI says nothing is new.
 
-Every answer is checked by code before anyone sees it (`src/checks.js`):
+All three AIs get the same instructions, and every answer is checked by the same code before anyone sees it (`src/checks.js`):
 
 - It must quote the move-out note word for word. The quote is highlighted on screen.
 - Any size or count in its reason must be in the notes or the item's age, with the same unit.
@@ -42,7 +54,7 @@ Every answer is checked by code before anyone sees it (`src/checks.js`):
 
 An answer that fails goes back to the AI once. If it fails again, no suggestion is shown and the person labels the item. When two labels are both reasonable, the AI has to say so, and the item is marked as a close call.
 
-**Measuring it.** `npm run check-ai` runs the AI on the sample items plus 12 extra made-up ones, and compares it with the answers in `tests/answer-key.json`. It saves every result, right or wrong, in `tests/ai-results.json`, and the Report page shows the score.
+**Measuring it.** `npm run check-ai` runs each AI that has a key on the sample items plus 12 extra made-up ones, and compares it with the answers in `tests/answer-key.json`. It saves every result, right or wrong, in `tests/ai-results.json`, and the Report page compares the scores. To test just one, run `npm run check-ai -- gemini`.
 
 **Extra: photo check.** When an item has a photo from both dates, the AI can describe the difference and name one thing to check in person. It never sets a label, and an answer that uses words about money, blame or the law isn't shown.
 
@@ -69,7 +81,8 @@ The apartment, the tenant, the ratings and the notes come from the sample file a
 | `server.js` | The web server |
 | `src/workbook.js` | Reads the Excel file |
 | `src/compare.js` | Decides what changed |
-| `src/ai.js` | Talks to the AI |
+| `src/ai.js` | What the app asks the AI |
+| `src/providers.js` | Connects to Claude, Gemini and ChatGPT |
 | `src/checks.js` | Checks the AI's answers |
 | `src/report.js` | Builds the report |
 | `public/` | The four screens |
@@ -80,6 +93,7 @@ The apartment, the tenant, the ratings and the notes come from the sample file a
 
 ## Tools used
 
-- Claude, by Anthropic: suggests the labels, and wrote the code with a person directing and checking it
+- Claude (Anthropic), Gemini (Google) or ChatGPT (OpenAI): suggests the labels, whichever one is chosen
+- Claude: wrote the code, with a person directing and checking it
 - [Express](https://expressjs.com), [read-excel-file](https://www.npmjs.com/package/read-excel-file) and the [Anthropic SDK](https://www.npmjs.com/package/@anthropic-ai/sdk)
 - Barlow typeface, by The Barlow Project Authors. Its own font licence is in `public/fonts` and covers only the font. This repo has no open-source licence.

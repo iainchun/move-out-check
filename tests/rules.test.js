@@ -138,7 +138,7 @@ test('the photo check can’t talk about money or the law either', () => {
 test('good answers are kept when the second try can’t reach the AI', async () => {
   const items = (await filledIn()).items.filter((i) => [4, 6].includes(i.id));
   let calls = 0;
-  const { results } = await suggestLabels(items, async () => {
+  const { results } = await suggestLabels(items, 'gemini', async () => {
     calls += 1;
     if (calls === 2) throw new Error('no connection');
     return { items: [good(items[0]), good(items[1], { evidence: 'words nobody wrote' })] };
@@ -150,15 +150,15 @@ test('good answers are kept when the second try can’t reach the AI', async () 
 test('a failed answer is sent back once, then left for a person', async () => {
   const items = (await filledIn()).items.filter((i) => [4, 6].includes(i.id));
   let calls = 0;
-  const badAI = async ({ content }) => {
+  const badAI = async (by, { parts }) => {
     calls += 1;
-    return { items: JSON.parse(content).map((f) => {
+    return { items: JSON.parse(parts[0].text).map((f) => {
       const item = items.find((i) => i.id === f.id);
       // Item 4 is fixed on the second try. Item 6 never is.
       return good(item, f.id === 4 && calls === 2 ? {} : { evidence: 'words nobody wrote' });
     }) };
   };
-  const { results, caught } = await suggestLabels(items, badAI);
+  const { results, caught } = await suggestLabels(items, 'claude', badAI);
   assert.equal(calls, 2);
   assert.equal(results.get(4).ok, true);
   assert.equal(results.get(6).ok, false);
@@ -168,7 +168,7 @@ test('a failed answer is sent back once, then left for a person', async () => {
 
 test('an item the AI leaves out isn’t lost', async () => {
   const items = (await filledIn()).items.filter((i) => [4, 6].includes(i.id));
-  const { results } = await suggestLabels(items, async () => ({ items: [good(items[0])] }));
+  const { results } = await suggestLabels(items, 'gemini', async () => ({ items: [good(items[0])] }));
   assert.equal(results.get(4).ok, true);
   assert.equal(results.get(6).ok, false);
 });

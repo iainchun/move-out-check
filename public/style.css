@@ -89,6 +89,8 @@ label.field { display: block; font-weight: 500; font-size: .96rem; margin: 10px 
 .phoneaddr { background: #fff; border-left: 5px solid var(--brass); padding: 9px 14px; margin-bottom: 16px; font-size: .98rem; }
 
 /* What changed */
+.aipick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: -4px 0 18px; } .aipick label { font-weight: 500; }
+select { font: inherit; color: inherit; background: #fff; border: 2px solid var(--line); border-radius: 6px; padding: 8px 10px; min-height: 46px; }
 .fall svg { display: block; width: 100%; height: auto; }
 .tally { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 0 0 18px; font-size: 1.05rem; } .tally b { font: 700 1.5rem/1 "Barlow Semi Condensed", sans-serif; margin-right: 5px; }
 .group { margin: 30px 0 12px; }

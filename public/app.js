@@ -54,6 +54,7 @@ const words = (n) => (n ? `${n}, ${setup.ratings[n].toLowerCase()}` : 'not rated
 const rooms = () => [...new Set(data.items.map((i) => i.room))];
 const itemsIn = (r) => data.items.filter((i) => i.room === r);
 const find = (id) => data.items.find((i) => i.id === id);
+const aiName = (id) => setup.ais.find((a) => a.id === id)?.name ?? 'the AI';
 
 // ---------- Photos ----------
 
@@ -259,6 +260,14 @@ function noteWith(note, quote) {
   return at === -1 ? [note] : [note.slice(0, at), h('mark', {}, note.slice(at, at + quote.length)), note.slice(at + quote.length)];
 }
 
+async function chooseAI(id) {
+  await attempt(async () => {
+    const next = await call('PUT', '/api/ai', { id });
+    setup = next.setup; if (next.inspection) take(next.inspection);
+  });
+  draw();
+}
+
 async function askForLabels() {
   busy = true; draw();
   await attempt(async () => {
@@ -286,7 +295,7 @@ function callBox(item) {
     const { label, reason, agreed } = item.decision;
     return h('div', { class: 'call' },
       h('div', { class: `chosen ${label ?? 'none'}` }, label ? setup.labels[label].name : 'Nothing new'),
-      h('p', {}, agreed ? 'You agreed with the AI.' : s?.ok ? `You changed this. The AI suggested ${s.label ? setup.labels[s.label].name.toLowerCase() : 'nothing new'}.` : 'You chose this.'),
+      h('p', {}, agreed ? `You agreed with ${aiName(s?.by)}.` : s?.ok ? `You changed this. ${aiName(s.by)} suggested ${s.label ? setup.labels[s.label].name.toLowerCase() : 'nothing new'}.` : 'You chose this.'),
       reason && h('p', {}, reason),
       h('button', { class: 'link', onclick: () => attempt(async () => { take(await call('DELETE', `/api/items/${item.id}/decision`)); draw(); }) }, 'Change'));
   }
@@ -294,15 +303,15 @@ function callBox(item) {
   const typed = reasons[item.id]?.about === item.moveOut.note ? reasons[item.id].text : '';
   const why = h('input', { type: 'text', id: `why${item.id}`, maxlength: 300, value: typed, oninput: (e) => { reasons[item.id] = { about: item.moveOut.note, text: e.target.value }; } });
   const choices = Object.entries(setup.labels).map(([key, l]) => h('button', { class: `choice ${key} ${s?.label === key ? 'suggested' : ''}`, title: l.rule, onclick: () => decide(item, key, why.value) },
-    l.name, s?.label === key && h('small', {}, 'AI suggests this')));
+    l.name, s?.label === key && h('small', {}, `${aiName(s.by)} suggests this`)));
   if (item.change.status === 'same') {
     const agrees = s?.ok && s.label === null;
-    choices.push(h('button', { class: `choice ${agrees ? 'suggested normal_wear' : ''}`, onclick: () => decide(item, null, why.value) }, 'Nothing new', agrees && h('small', {}, 'AI suggests this')));
+    choices.push(h('button', { class: `choice ${agrees ? 'suggested normal_wear' : ''}`, onclick: () => decide(item, null, why.value) }, 'Nothing new', agrees && h('small', {}, `${aiName(s.by)} suggests this`)));
   }
   return h('div', { class: 'call' },
     s?.ok && h('p', { style: 'margin-top:0' }, s.reason),
     s?.ok && s.otherLabel && h('p', { class: 'flagline' }, `Close call. It could also be ${setup.labels[s.otherLabel].name.toLowerCase()}.`),
-    s && !s.ok && h('p', { class: 'warnline', style: 'margin-top:0' }, `The AI’s answer failed a check, so it isn’t shown. ${s.problems[0]}`),
+    s && !s.ok && h('p', { class: 'warnline', style: 'margin-top:0' }, `${aiName(s.by)}’s answer failed a check, so it isn’t shown. ${s.problems[0]}`),
     !s && h('p', { style: 'margin-top:0' }, item.needsAI ? 'No suggestion yet.' : 'There’s no move-out note, so the AI has nothing to go on. Choose a label yourself.'),
     h('div', { class: 'choices' }, choices),
     h('label', { class: 'field', for: `why${item.id}` }, 'Your reason (optional)'), why);
@@ -317,14 +326,14 @@ function changeCard(item, withCall) {
     h('div', {}, h('h3', {}, item.what), h('p', { class: 'soft' }, item.room),
       item.moveOut?.rating === 1 && h('p', { class: 'warnline' }, 'Unsafe. Fix this first.'),
       item.change.status === 'cannot' && h('p', { class: 'flagline' }, `${item.change.why}, so it can’t be compared.`),
-      item.needsDecision && item.change.status === 'same' && h('p', { class: 'flagline' }, !item.suggestion?.ok ? 'Same rating, but there’s a move-out note. Compare the two notes.' : item.suggestion.newProblem ? 'Same rating, but the AI thinks the note describes something new.' : 'Same rating, and the AI thinks nothing is new. Check the two notes yourself.'),
+      item.needsDecision && item.change.status === 'same' && h('p', { class: 'flagline' }, !item.suggestion?.ok ? 'Same rating, but there’s a move-out note. Compare the two notes.' : item.suggestion.newProblem ? `Same rating, but ${aiName(item.suggestion.by)} thinks the note describes something new.` : `Same rating, and ${aiName(item.suggestion.by)} thinks nothing is new. Check the two notes yourself.`),
       h('div', { class: 'notes' },
         item.moveIn?.note && h('p', {}, h('span', {}, 'Move-in: '), item.moveIn.note),
         item.moveOut?.note && h('p', {}, h('span', {}, 'Move-out: '), noteWith(item.moveOut.note, item.suggestion?.evidence)),
         item.age && withCall && h('p', {}, h('span', {}, 'Age at move-in: '), item.age)),
       (withCall || item.photos.moveIn || item.photos.moveOut) && h('div', { class: 'pair' }, photoBox(item, 'moveIn', redraw), photoBox(item, 'moveOut', redraw),
-        both && !check && setup.aiReady && h('button', { class: 'link', onclick: (e) => { e.target.disabled = true; e.target.textContent = 'Comparing photos'; attempt(async () => { take(await call('POST', `/api/items/${item.id}/compare-photos`)); }).then(draw); } }, 'Ask AI to compare the photos')),
-      check && h('div', { class: 'photocheck' }, h('p', {}, h('strong', {}, 'AI photo check. '), check.same_thing === 'yes' ? '' : 'These may not show the same thing. ', check.difference), h('p', {}, `Check in person: ${check.check_in_person}`))),
+        both && !check && setup.ai && h('button', { class: 'link', onclick: (e) => { e.target.disabled = true; e.target.textContent = 'Comparing photos'; attempt(async () => { take(await call('POST', `/api/items/${item.id}/compare-photos`)); }).then(draw); } }, `Ask ${aiName(setup.ai)} to compare the photos`)),
+      check && h('div', { class: 'photocheck' }, h('p', {}, h('strong', {}, `Photo check by ${aiName(check.by)}. `), check.same_thing === 'yes' ? '' : 'These may not show the same thing. ', check.difference), h('p', {}, `Check in person: ${check.check_in_person}`))),
     withCall && callBox(item));
 }
 
@@ -332,19 +341,22 @@ function drawChanges() {
   const by = (s) => data.items.filter((i) => i.change.status === s);
   const flagged = by('same').filter((i) => i.needsAI);
   const same = by('same').filter((i) => !i.needsAI);
-  const waiting = data.items.filter((i) => i.needsAI && !i.suggestion && !i.decision).length;
+  const waiting = data.items.filter((i) => i.waitsForAI).length;
   const s = data.summary;
   const group = (title, items, withCall) => items.length > 0 && [h('h2', { class: 'group' }, title), items.map((i) => changeCard(i, withCall))];
   return [
     h('div', { class: 'intro' },
       h('div', {}, h('h1', {}, 'What changed'), h('p', {}, 'The ratings decide what changed. The AI reads the notes and suggests a label. You make the final call.')),
       h('div', { class: 'actions' },
-        waiting > 0 && h('button', { class: 'btn main', disabled: busy || !setup.aiReady, onclick: askForLabels }, busy ? `Reading ${waiting} notes…` : `Suggest labels for ${waiting} item${waiting === 1 ? '' : 's'}`),
+        waiting > 0 && h('button', { class: 'btn main', disabled: busy || !setup.ai, onclick: askForLabels }, busy ? `${aiName(setup.ai)} is reading ${waiting} notes…` : `Suggest labels for ${waiting} item${waiting === 1 ? '' : 's'}`),
         s.undecided === 0 && s.todo === 0 && h('button', { class: 'btn main', onclick: () => go('report') }, 'See the report'))),
-    !setup.aiReady && h('p', { class: 'phoneaddr' }, 'The AI isn’t connected. Add your key to the .env file and restart the app. You can still choose labels yourself.'),
+    setup.ai ? h('div', { class: 'aipick' }, h('label', { for: 'ai' }, 'AI for suggestions'),
+      h('select', { id: 'ai', disabled: busy, onchange: (e) => chooseAI(e.target.value) }, setup.ais.map((a) => h('option', { value: a.id, selected: a.id === setup.ai, disabled: !a.connected }, a.connected ? a.name : `${a.name} (no key added)`))),
+      h('span', { class: 'soft' }, `Model: ${setup.ais.find((a) => a.id === setup.ai).model}`))
+      : h('p', { class: 'phoneaddr' }, 'No AI is connected. Add a key for Claude, Gemini or ChatGPT to the .env file and restart the app. You can still choose labels yourself.'),
     h('div', { class: 'tally' }, [[s.worse, 'got worse'], [s.better, 'got better'], [s.same, 'same rating'], [s.cannot, 'can’t be compared'], [s.todo, 'not inspected yet']].map(([n, t]) => h('span', {}, h('b', {}, String(n)), t)),
       h('span', {}, h('b', {}, String(s.undecided)), 'waiting for you')),
-    lastRun && h('div', { class: 'panel', style: 'margin-top:0' }, h('h3', {}, `The app checked ${lastRun.checked} AI answers`),
+    lastRun && h('div', { class: 'panel', style: 'margin-top:0' }, h('h3', {}, `The app checked ${lastRun.checked} answers from ${aiName(lastRun.ai)}`),
       lastRun.caught.length === 0 ? h('p', {}, 'All of them quoted the note correctly and passed the other checks.')
         : h('ul', {}, lastRun.caught.map((c) => h('li', {}, `${c.what} (${c.room}), try ${c.attempt}: ${c.problems.join(' ')}`)))),
     group('Same rating, with a move-out note to check', flagged, true), group('Got worse', by('worse'), true), group('Can’t be compared', by('cannot'), false),
@@ -359,7 +371,7 @@ function drawReport() {
   const left = [s.todo > 0 && `${s.todo} item${s.todo === 1 ? '' : 's'} not inspected yet`, s.undecided > 0 && `${s.undecided} label${s.undecided === 1 ? '' : 's'} for you to choose`].filter(Boolean);
   const bothPhotos = data.items.filter((i) => i.photos.moveIn && i.photos.moveOut).length;
   const results = h('div', {});
-  call('GET', '/api/ai-results').then((r) => { if (r) results.replaceChildren(aiResults(r)); }).catch(() => {});
+  call('GET', '/api/ai-results').then((r) => { if (r) results.replaceChildren(aiResults(Object.values(r.runs))); }).catch(() => {});
   return [
     h('div', { class: 'intro' },
       h('div', {}, h('h1', {}, 'Report'), h('p', {}, left.length ? `This is a draft. Still to do: ${left.join(' and ')}.` : 'Every item is done and a person chose every label.'),
@@ -370,13 +382,16 @@ function drawReport() {
   ];
 }
 
-function aiResults(r) {
-  const misses = r.cases.filter((c) => !c.right);
+// The scores from "npm run check-ai", one row for each AI that was tested.
+function aiResults(runs) {
   const name = (key) => (key === 'none' ? 'Nothing new' : setup.labels[key]?.name ?? key);
+  const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {}, h('tr', {}, heads.map((t) => h('th', {}, t))), rows.map((r) => h('tr', {}, r.map((t) => h('td', {}, String(t)))))));
+  const misses = runs.flatMap((r) => r.cases.filter((c) => !c.right).map((c) => [r.name, c.what, c.note, name(c.expected), name(c.got), c.alsoOk ? 'Also accepted' : 'Wrong']));
   return h('section', { class: 'panel' }, h('h2', {}, 'How well does the AI do?'),
-    h('p', {}, `On ${r.total} test items, ${r.right} answers matched the answer key.${r.alsoOk ? ` ${r.alsoOk} more gave a second label that the key also accepts.` : ''} Tested ${r.date} with ${r.model}.`),
-    misses.length > 0 && h('div', { class: 'scroll' }, h('table', {}, h('tr', {}, ['Item', 'Note', 'Answer key', 'AI said', 'Result'].map((t) => h('th', {}, t))),
-      misses.map((c) => h('tr', {}, [c.what, c.note, name(c.expected), name(c.got), c.alsoOk ? 'Also accepted' : 'Wrong'].map((t) => h('td', {}, t)))))));
+    h('p', {}, `Each AI labelled the same ${runs[0].total} test items. This is how often it matched the answer key.`),
+    table(['AI', 'Model', 'Matched', 'Second label also accepted', 'Answers caught by the checks', 'Tested'], runs.map((r) => [r.name, r.model, `${r.right} of ${r.total}`, r.alsoOk, r.caught.length, r.date])),
+    misses.length > 0 && h('h3', { style: 'margin-top:18px' }, 'Where it didn’t match'),
+    misses.length > 0 && table(['AI', 'Item', 'Note', 'Answer key', 'AI said', 'Result'], misses));
 }
 
 // ---------- Moving between steps ----------
@@ -393,7 +408,7 @@ async function go(next) {
   if (!(await allSaved())) return;
   step = next; window.location.hash = next;
   // Fetch again, so notes typed on the phone show up on the computer.
-  await attempt(async () => { data = await call('GET', '/api/inspection'); });
+  await attempt(async () => { [setup, data] = await Promise.all([call('GET', '/api/setup'), call('GET', '/api/inspection')]); });
   if (!data) step = 'load';
   draw(); window.scrollTo({ top: 0 });
 }

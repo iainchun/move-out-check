@@ -32,11 +32,22 @@ const page = async () => (await fetch(`${url}/report`)).text();
 before(async () => {
   server = spawn(process.execPath, ['server.js'], {
     cwd: root,
-    env: { ...process.env, PORT, DATA_DIR: temp, REPORT_FILE: path.join(temp, 'report.html'), ANTHROPIC_API_KEY: '' },
+    env: { ...process.env, PORT, DATA_DIR: temp, REPORT_FILE: path.join(temp, 'report.html'), ANTHROPIC_API_KEY: '', GEMINI_API_KEY: 'not-a-real-key', OPENAI_API_KEY: 'not-a-real-key', AI: '' },
   });
   await new Promise((ready, fail) => { server.stdout.once('data', ready); server.once('exit', () => fail(new Error('The server didn’t start.'))); });
 });
 after(() => { server.kill(); fs.rmSync(temp, { recursive: true, force: true }); });
+
+test('lets people pick an AI that has a key, and never shows the keys', async () => {
+  const { body } = await send('GET', '/api/setup');
+  assert.deepEqual(body.ais.map((a) => [a.id, a.connected]), [['claude', false], ['gemini', true], ['chatgpt', true]]);
+  assert.equal(body.ai, 'gemini');
+  assert.doesNotMatch(JSON.stringify(body), /not-a-real-key/);
+  assert.equal((await send('PUT', '/api/ai', { id: 'claude' })).status, 400);
+  assert.equal((await send('PUT', '/api/ai', { id: 'constructor' })).status, 400);
+  assert.equal((await send('PUT', '/api/ai', { id: 'chatgpt' })).body.setup.ai, 'chatgpt');
+  assert.equal((await send('GET', '/api/setup')).body.ai, 'chatgpt');
+});
 
 test('says what to do when nothing is loaded', async () => {
   for (const [method, where] of [['POST', '/api/suggest'], ['POST', '/api/report'], ['GET', '/report']]) {

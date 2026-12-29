@@ -7,7 +7,8 @@ import * as store from './src/store.js';
 import { readInspection } from './src/workbook.js';
 import { compareItem, needsAI, needsDecision, summary, todoList } from './src/compare.js';
 import { RATINGS, LABELS } from './src/rules.js';
-import { suggestLabels, comparePhotos, aiReady, model } from './src/ai.js';
+import { suggestLabels, comparePhotos } from './src/ai.js';
+import { AIError, PROVIDERS, connected, isConnected, modelFor, pickProvider } from './src/providers.js';
 import { buildReport } from './src/report.js';
 
 try { process.loadEnvFile(path.join(import.meta.dirname, '.env')); } catch { /* no .env yet: the app still runs without AI */ }
@@ -27,6 +28,11 @@ function findItem(req) {
   return item;
 }
 
+// The AI in use now, or null if no key has been added.
+const currentAI = () => pickProvider(store.settings.ai);
+// An item waits for the AI if it has no suggestion, or only one from a different AI.
+const waitsForAI = (item) => needsAI(item) && !item.decision && item.suggestion?.by !== currentAI();
+
 // What the screens need: the record, plus what changed for each item.
 function view() {
   const inspection = store.get();
@@ -35,7 +41,7 @@ function view() {
     ...inspection,
     summary: summary(inspection.items),
     todo: todoList(inspection.items).map((i) => i.id),
-    items: inspection.items.map((i) => ({ ...i, change: compareItem(i), needsAI: needsAI(i), needsDecision: needsDecision(i) })),
+    items: inspection.items.map((i) => ({ ...i, change: compareItem(i), needsAI: needsAI(i), needsDecision: needsDecision(i), waitsForAI: waitsForAI(i) })),
   };
 }
 
@@ -49,7 +55,23 @@ const phoneAddress = () => {
   return address ? `http://${address}:${PORT}` : null;
 };
 
-app.get('/api/setup', (req, res) => res.json({ ratings: RATINGS, labels: LABELS, aiReady: aiReady(), model: model(), phone: phoneAddress() }));
+// The keys themselves never leave the server.
+const setup = () => ({
+  ratings: RATINGS,
+  labels: LABELS,
+  phone: phoneAddress(),
+  ai: currentAI(),
+  ais: Object.entries(PROVIDERS).map(([id, p]) => ({ id, name: p.name, model: modelFor(id), connected: isConnected(id) })),
+});
+app.get('/api/setup', (req, res) => res.json(setup()));
+
+// Someone picks which AI to use.
+app.put('/api/ai', (req, res) => {
+  const { id } = req.body;
+  if (!isConnected(id)) throw new Problem('That AI has no key yet. Add its key to the .env file and restart the app.');
+  store.saveSettings({ ai: id });
+  res.json({ setup: setup(), inspection: view() });
+});
 app.get('/api/inspection', (req, res) => res.json(view()));
 
 // Step 1: load the Excel file.
@@ -108,18 +130,19 @@ app.get('/photos/:name', (req, res) => {
 // Step 3: the AI suggests, a person decides.
 app.post('/api/suggest', async (req, res) => {
   if (!store.get()) throw new Problem('Load the Excel file first.');
-  if (!aiReady()) throw new Problem('The AI isn’t connected. Add your key to the .env file and restart, or choose the labels yourself.');
-  const waiting = store.get().items.filter((i) => needsAI(i) && !i.suggestion && !i.decision);
-  if (waiting.length === 0) return res.json({ inspection: view(), checked: 0, caught: [] });
+  const ai = currentAI();
+  if (!ai) throw new Problem('No AI is connected. Add a key to the .env file and restart, or choose the labels yourself.');
+  const waiting = store.get().items.filter(waitsForAI);
+  if (waiting.length === 0) return res.json({ inspection: view(), ai, checked: 0, caught: [] });
   const sent = new Map(waiting.map((i) => [i.id, JSON.stringify(i.moveOut)]));
-  const { results, caught } = await suggestLabels(waiting);
+  const { results, caught } = await suggestLabels(waiting, ai);
   for (const [id, suggestion] of results) {
     const item = store.item(id);
     // Skip it if someone edited the item while the AI was reading.
     if (item && JSON.stringify(item.moveOut) === sent.get(id)) item.suggestion = suggestion;
   }
   store.save();
-  return res.json({ inspection: view(), checked: waiting.length, caught });
+  return res.json({ inspection: view(), ai, checked: waiting.length, caught });
 });
 
 app.put('/api/items/:id/decision', (req, res) => {
@@ -147,10 +170,11 @@ app.delete('/api/items/:id/decision', (req, res) => {
 
 app.post('/api/items/:id/compare-photos', async (req, res) => {
   const item = findItem(req);
-  if (!aiReady()) throw new Problem('The AI isn’t connected, so it can’t look at photos.');
+  const ai = currentAI();
+  if (!ai) throw new Problem('No AI is connected, so it can’t look at photos.');
   const { moveIn, moveOut } = item.photos;
   if (!moveIn || !moveOut) throw new Problem('This item needs a photo from both dates first.');
-  const photoCheck = await comparePhotos(item, store.readPhoto(moveIn), store.readPhoto(moveOut));
+  const photoCheck = await comparePhotos(item, store.readPhoto(moveIn), store.readPhoto(moveOut), ai);
   if (item.photos.moveIn === moveIn && item.photos.moveOut === moveOut) item.photoCheck = photoCheck;
   store.save();
   res.json(view());
@@ -177,9 +201,9 @@ app.get('/api/ai-results', (req, res) => {
 
 app.use((error, req, res, next) => { // eslint-disable-line no-unused-vars
   if (error instanceof Problem) return res.status(error.status).json({ error: error.message });
+  if (error instanceof AIError) return res.status(502).json({ error: error.message });
   console.error(error);
-  const ai = 'requestID' in error;
-  return res.status(500).json({ error: ai ? `The AI service answered with an error (${error.status ?? 'no connection'}). Check your key and try again.` : error.message || 'Something went wrong. Try again.' });
+  return res.status(500).json({ error: error.message || 'Something went wrong. Try again.' });
 });
 
 app.listen(PORT, (error) => {
@@ -189,5 +213,6 @@ app.listen(PORT, (error) => {
   }
   console.log(`Open http://localhost:${PORT} on this computer.`);
   if (phoneAddress()) console.log(`On a phone on the same Wi-Fi, open ${phoneAddress()}`);
-  console.log(aiReady() ? `AI is connected (${model()}).` : 'AI is not connected yet. Add ANTHROPIC_API_KEY to .env, then restart.');
+  const names = connected().map((id) => `${PROVIDERS[id].name} (${modelFor(id)})`).join(', ');
+  console.log(names ? `AI connected: ${names}. Using ${PROVIDERS[currentAI()].name}.` : 'No AI is connected yet. Add a key for Claude, Gemini or ChatGPT to .env, then restart.');
 });
