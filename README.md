@@ -70,7 +70,7 @@ An answer that fails goes back to the AI once. If it fails again, no suggestion 
 
 ## What's made up
 
-The apartment, the tenant, the ratings and the notes come from the sample file and are made up. So are the extra test items. No AI result is faked or built in: suggestions only appear after a real reply from the AI.
+The apartment, the tenant, the ratings and the notes come from the sample file and are made up. So are the extra test items. The photos in the report were made with AI and don’t show a real apartment. No AI result is faked or built in: suggestions only appear after a real reply from the AI.
 
 ## Change something
 
@@ -98,5 +98,6 @@ The apartment, the tenant, the ratings and the notes come from the sample file a
 
 - Claude (Anthropic), Gemini (Google), ChatGPT (OpenAI) or Qwen (Alibaba, run by Groq): suggests the labels, whichever one is chosen
 - Claude: wrote the code, with a person directing and checking it
+- ChatGPT and Claude Code: made the photos in the report
 - [Express](https://expressjs.com), [read-excel-file](https://www.npmjs.com/package/read-excel-file) and the [Anthropic SDK](https://www.npmjs.com/package/@anthropic-ai/sdk)
 - Barlow typeface, by The Barlow Project Authors. Its own font licence is in `public/fonts` and covers only the font. This repo has no open-source licence.

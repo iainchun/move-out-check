@@ -95,6 +95,6 @@ ${worse.length ? `<h2>What got worse</h2>${byRoom(worse, labelled)}` : ''}
 ${cannot.length ? `<h2>Can’t be compared</h2>${table(['Item', 'Room', 'Why', 'Move-in', 'Move-out'], cannot.map((i) => [esc(i.what), esc(i.room), esc(compareItem(i).why), seen(i.moveIn), seen(i.moveOut)]))}${cannot.map(photos).join('')}` : ''}
 ${better.length ? `<h2>What got better</h2>${table(['Item', 'Room', 'Move-in', 'Move-out', 'Note'], better.map((i) => [esc(i.what), esc(i.room), rating(i.moveIn.rating), rating(i.moveOut.rating), esc(i.moveOut.note)]))}${better.map(photos).join('')}` : ''}
 ${same.length ? `<h2>No change</h2>${table(['Item', 'Room', 'Move-in', 'Move-out'], same.map((i) => [esc(i.what), esc(i.room), seen(i.moveIn), seen(i.moveOut)]))}${same.map(photos).join('')}` : ''}
-<p class="foot">A person chose every label in this report${helpers ? `, after seeing suggestions from ${helpers}` : ''}. Labels describe condition only. They don’t decide who pays and they aren’t legal advice. The apartment, the tenant and the results are made up.</p>
+<p class="foot">A person chose every label in this report${helpers ? `, after seeing suggestions from ${helpers}` : ''}. Labels describe condition only. They don’t decide who pays and they aren’t legal advice. The apartment, the tenant and the results are made up. The photos were made with AI and don’t show a real apartment.</p>
 </main></body></html>`;
 }
