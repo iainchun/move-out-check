@@ -166,6 +166,22 @@ test('a failed answer is sent back once, then left for a person', async () => {
   assert.equal(caught.length, 3);
 });
 
+test('Groq gets five items at a time, and every item gets an answer', async () => {
+  const [item] = (await filledIn()).items.filter((i) => i.id === 4);
+  const items = Array.from({ length: 12 }, (_, n) => ({ ...item, id: n + 1 }));
+  const sizes = { groq: [], gemini: [] };
+  const askAI = async (by, { parts }) => {
+    const facts = JSON.parse(parts[0].text);
+    sizes[by].push(facts.length);
+    return { items: facts.map((f) => good(items.find((i) => i.id === f.id))) };
+  };
+  const { results } = await suggestLabels(items, 'groq', askAI);
+  assert.deepEqual(sizes.groq, [5, 5, 2]);
+  assert.equal([...results.values()].filter((r) => r.ok).length, 12);
+  await suggestLabels(items, 'gemini', askAI);
+  assert.deepEqual(sizes.gemini, [12]);
+});
+
 test('an item the AI leaves out isn’t lost', async () => {
   const items = (await filledIn()).items.filter((i) => [4, 6].includes(i.id));
   const { results } = await suggestLabels(items, 'gemini', async () => ({ items: [good(items[0])] }));

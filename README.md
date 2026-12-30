@@ -13,7 +13,7 @@ When a tenant leaves, a property manager has to compare the apartment with how i
 
 ## Start it
 
-You need [Node.js](https://nodejs.org) 20.12 or newer and an API key for at least one of Claude, Gemini or ChatGPT. Gemini has a free tier.
+You need [Node.js](https://nodejs.org) 20.12 or newer and an API key for at least one of Claude, Gemini, ChatGPT or Groq. Groq and Gemini have free plans.
 
 ```
 npm install
@@ -34,6 +34,9 @@ Without a key, everything works except the AI suggestions. You can still choose 
 | Claude | `ANTHROPIC_API_KEY` | https://platform.claude.com/keys/api-keys |
 | Gemini | `GEMINI_API_KEY` | https://aistudio.google.com/apikey |
 | ChatGPT | `OPENAI_API_KEY` | https://platform.openai.com/api-keys |
+| Groq | `GROQ_API_KEY` | https://console.groq.com/keys |
+
+Groq is a company that runs open models. The app uses it to run Qwen3.8 27B, which has an Apache 2.0 licence. The free plan limits how much it can write each minute, so the app sends five items at a time and waits when it has to. In testing, 20 items took about half a minute.
 
 The company decides which AIs are available by adding their keys, and can set the one to start with (`AI=gemini`). The person using the app picks one on the What changed screen. If they switch, the new AI can suggest labels for anything they haven't decided yet. Keys stay on the computer that runs the app and are never sent to the browser.
 
@@ -45,7 +48,7 @@ The notes and any photos you ask an AI to compare are sent to that AI's company.
 
 The AI does the part that rules can't: it reads the notes and judges whether "worn thin along the walkway" on a nine-year-old carpet is wear or damage. It also reads the notes on items whose rating stayed the same. In the sample data, the bathroom sink is rated 4 on both dates, but the move-out note says there is a new chip. The report can't be finished until a person has looked at that note, even if the AI says nothing is new.
 
-All three AIs get the same instructions, and every answer is checked by the same code before anyone sees it (`src/checks.js`):
+All four AIs get the same instructions, and every answer is checked by the same code before anyone sees it (`src/checks.js`):
 
 - It must quote the move-out note word for word. The quote is highlighted on screen.
 - Any size or count in its reason must be in the notes or the item's age, with the same unit.
@@ -82,7 +85,7 @@ The apartment, the tenant, the ratings and the notes come from the sample file a
 | `src/workbook.js` | Reads the Excel file |
 | `src/compare.js` | Decides what changed |
 | `src/ai.js` | What the app asks the AI |
-| `src/providers.js` | Connects to Claude, Gemini and ChatGPT |
+| `src/providers.js` | Connects to Claude, Gemini, ChatGPT and Groq |
 | `src/checks.js` | Checks the AI's answers |
 | `src/report.js` | Builds the report |
 | `public/` | The four screens |
@@ -93,7 +96,7 @@ The apartment, the tenant, the ratings and the notes come from the sample file a
 
 ## Tools used
 
-- Claude (Anthropic), Gemini (Google) or ChatGPT (OpenAI): suggests the labels, whichever one is chosen
+- Claude (Anthropic), Gemini (Google), ChatGPT (OpenAI) or Qwen (Alibaba, run by Groq): suggests the labels, whichever one is chosen
 - Claude: wrote the code, with a person directing and checking it
 - [Express](https://expressjs.com), [read-excel-file](https://www.npmjs.com/package/read-excel-file) and the [Anthropic SDK](https://www.npmjs.com/package/@anthropic-ai/sdk)
 - Barlow typeface, by The Barlow Project Authors. Its own font licence is in `public/fonts` and covers only the font. This repo has no open-source licence.

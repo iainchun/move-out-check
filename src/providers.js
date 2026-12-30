@@ -1,4 +1,4 @@
-// The three AIs the app can use. Each one gets the same instructions and the same
+// The four AIs the app can use. Each one gets the same instructions and the same
 // answer format, and every answer goes through the same checks afterwards.
 //
 // The company decides which AIs are available by adding their keys to .env.
@@ -9,6 +9,7 @@ export const PROVIDERS = {
   claude: { name: 'Claude', keyName: 'ANTHROPIC_API_KEY', modelName: 'CLAUDE_MODEL', defaultModel: 'claude-sonnet-5-6', ask: askClaude },
   gemini: { name: 'Gemini', keyName: 'GEMINI_API_KEY', modelName: 'GEMINI_MODEL', defaultModel: 'gemini-3.8-flash', ask: askGemini },
   chatgpt: { name: 'ChatGPT', keyName: 'OPENAI_API_KEY', modelName: 'OPENAI_MODEL', defaultModel: 'gpt-6.2-sol', ask: askChatGPT },
+  groq: { name: 'Groq', keyName: 'GROQ_API_KEY', modelName: 'GROQ_MODEL', defaultModel: 'qwen/qwen3.8-27b', ask: askGroq, itemsAtOnce: 5 },
 };
 
 const setting = (name) => (process.env[name] ?? '').trim();
@@ -49,7 +50,8 @@ function explain(provider, model, { status, code = '' }) {
   return `Can’t reach ${name}. Check the internet connection and try again.`;
 }
 
-// Sends a request and tries again, up to twice, if the service is briefly down.
+// Sends a request and tries again, up to twice, if the service is briefly down or
+// says its limit will clear within a minute.
 async function post(url, headers, body) {
   for (let attempt = 1; ; attempt += 1) {
     const res = await fetch(url, {
@@ -59,11 +61,14 @@ async function post(url, headers, body) {
       signal: AbortSignal.timeout(120_000),
     });
     if (res.ok) return res.json();
-    if (res.status < 500 || attempt === 3) {
+    const limited = res.status === 429;
+    const wait = limited ? Number(res.headers.get('retry-after')) : attempt;
+    const tryAgain = limited ? wait > 0 && wait <= 60 : res.status >= 500;
+    if (!tryAgain || attempt === 3) {
       const { error } = await res.json().catch(() => ({}));
       throw { status: res.status, code: `${error?.code ?? ''} ${error?.message ?? ''}` };
     }
-    await new Promise((wait) => { setTimeout(wait, attempt * 1000); });
+    await new Promise((done) => { setTimeout(done, wait * 1000); });
   }
 }
 
@@ -133,4 +138,32 @@ async function askChatGPT({ key, model, system, parts, schema }) {
   if (reply.status !== 'completed') throw new AIError('ChatGPT stopped before it finished. Try again.');
   return (reply.output ?? []).filter((o) => o.type === 'message').flatMap((o) => o.content)
     .filter((c) => c.type === 'output_text').map((c) => c.text).join('');
+}
+
+// ---------- Groq, a company that runs open models. The model here is Qwen, by Alibaba ----------
+async function askGroq({ key, model, system, parts, schema }) {
+  const reply = await post(
+    'https://api.groq.com/openai/v1/chat/completions',
+    { authorization: `Bearer ${key}` },
+    {
+      model,
+      messages: [
+        { role: 'system', content: system },
+        {
+          role: 'user',
+          content: parts.map((p) => (p.jpeg
+            ? { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64(p.jpeg)}` } }
+            : { type: 'text', text: p.text })),
+        },
+      ],
+      response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema } },
+      // The free plan allows 1,000 tokens of writing a minute. Without a maximum here, Groq
+      // guesses too high and refuses. "none" turns off Qwen's thinking, which would use it up.
+      max_completion_tokens: 600,
+      reasoning_effort: 'none',
+    },
+  );
+  const answer = reply.choices?.[0];
+  if (answer?.finish_reason !== 'stop') throw new AIError('Groq stopped before it finished. Try again.');
+  return answer.message?.content ?? '';
 }

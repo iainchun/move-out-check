@@ -214,5 +214,5 @@ app.listen(PORT, (error) => {
   console.log(`Open http://localhost:${PORT} on this computer.`);
   if (phoneAddress()) console.log(`On a phone on the same Wi-Fi, open ${phoneAddress()}`);
   const names = connected().map((id) => `${PROVIDERS[id].name} (${modelFor(id)})`).join(', ');
-  console.log(names ? `AI connected: ${names}. Using ${PROVIDERS[currentAI()].name}.` : 'No AI is connected yet. Add a key for Claude, Gemini or ChatGPT to .env, then restart.');
+  console.log(names ? `AI connected: ${names}. Using ${PROVIDERS[currentAI()].name}.` : 'No AI is connected yet. Add a key for Claude, Gemini, ChatGPT or Groq to .env, then restart.');
 });

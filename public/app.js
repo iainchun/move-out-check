@@ -353,7 +353,7 @@ function drawChanges() {
     setup.ai ? h('div', { class: 'aipick' }, h('label', { for: 'ai' }, 'AI for suggestions'),
       h('select', { id: 'ai', disabled: busy, onchange: (e) => chooseAI(e.target.value) }, setup.ais.map((a) => h('option', { value: a.id, selected: a.id === setup.ai, disabled: !a.connected }, a.connected ? a.name : `${a.name} (no key added)`))),
       h('span', { class: 'soft' }, `Model: ${setup.ais.find((a) => a.id === setup.ai).model}`))
-      : h('p', { class: 'phoneaddr' }, 'No AI is connected. Add a key for Claude, Gemini or ChatGPT to the .env file and restart the app. You can still choose labels yourself.'),
+      : h('p', { class: 'phoneaddr' }, 'No AI is connected. Add a key for Claude, Gemini, ChatGPT or Groq to the .env file and restart the app. You can still choose labels yourself.'),
     h('div', { class: 'tally' }, [[s.worse, 'got worse'], [s.better, 'got better'], [s.same, 'same rating'], [s.cannot, 'can’t be compared'], [s.todo, 'not inspected yet']].map(([n, t]) => h('span', {}, h('b', {}, String(n)), t)),
       h('span', {}, h('b', {}, String(s.undecided)), 'waiting for you')),
     lastRun && h('div', { class: 'panel', style: 'margin-top:0' }, h('h3', {}, `The app checked ${lastRun.checked} answers from ${aiName(lastRun.ai)}`),

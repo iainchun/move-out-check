@@ -1,5 +1,5 @@
 // What the app asks the AI, and what it does with the answers. The connections to
-// Claude, Gemini and ChatGPT are in providers.js.
+// Claude, Gemini, ChatGPT and Groq are in providers.js.
 import { LABELS } from './rules.js';
 import { compareItem } from './compare.js';
 import { checkAnswer, checkPhotoAnswer, factsFor } from './checks.js';
@@ -50,7 +50,7 @@ const LABEL_SCHEMA = {
 };
 
 // Suggests a label for each item. Every answer goes through checkAnswer first.
-// "by" is the AI to ask: claude, gemini or chatgpt. "askAI" can be swapped out in tests.
+// "by" is the AI to ask: claude, gemini, chatgpt or groq. "askAI" can be swapped out in tests.
 export async function suggestLabels(items, by, askAI = askProvider) {
   const results = new Map();
   const caught = [];
@@ -60,15 +60,21 @@ export async function suggestLabels(items, by, askAI = askProvider) {
     const facts = waiting.map(({ item, problems }) => (
       problems.length ? { ...factsFor(item), your_last_answer_failed_because: problems } : factsFor(item)
     ));
-    let reply;
+    // Groq's free plan limits how much it writes each minute, so it gets a few items at a time.
+    const atOnce = PROVIDERS[by].itemsAtOnce ?? facts.length;
+    const replies = [];
     try {
-      reply = await askAI(by, { system: INSTRUCTIONS, parts: [{ text: JSON.stringify(facts, null, 1) }], schema: LABEL_SCHEMA });
-      if (!Array.isArray(reply?.items)) throw new AIError('The AI’s reply wasn’t in the right format. Try again.');
+      for (let start = 0; start < facts.length; start += atOnce) {
+        const group = facts.slice(start, start + atOnce);
+        const reply = await askAI(by, { system: INSTRUCTIONS, parts: [{ text: JSON.stringify(group, null, 1) }], schema: LABEL_SCHEMA });
+        if (!Array.isArray(reply?.items)) throw new AIError('The AI’s reply wasn’t in the right format. Try again.');
+        replies.push(...reply.items);
+      }
     } catch (error) {
       if (attempt === 1) throw error;
       break; // Keep the answers that passed the first time.
     }
-    const answers = new Map(reply.items.map((a) => [Number(a.id), a]));
+    const answers = new Map(replies.map((a) => [Number(a.id), a]));
 
     const failed = [];
     for (const { item } of waiting) {

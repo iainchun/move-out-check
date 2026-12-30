@@ -14,7 +14,7 @@ try { process.loadEnvFile(here('../.env')); } catch { /* no .env */ }
 const only = process.argv[2];
 if (only && !isConnected(only)) { console.error(`“${only}” has no key in .env. Choose from: ${connected().join(', ') || 'none yet'}.`); process.exit(1); }
 const testing = only ? [only] : connected();
-if (testing.length === 0) { console.error('Add a key for Claude, Gemini or ChatGPT to .env first.'); process.exit(1); }
+if (testing.length === 0) { console.error('Add a key for Claude, Gemini, ChatGPT or Groq to .env first.'); process.exit(1); }
 
 const key = JSON.parse(fs.readFileSync(here('answer-key.json'), 'utf8'));
 const file = fs.readFileSync(here('../samples/project-2-sample-data.xlsx'));
